@@ -754,7 +754,6 @@ async function loadSearchConfig() {
 
 $('#btnSearch').addEventListener('click', async () => {
   $('#searchNicheList').innerHTML = state.niches.map((n) => `<option value="${esc(n)}">`).join('');
-  if (state.niche) $('#sNiche').value = state.niche;
   $('#searchResult').hidden = true;
   dlgSearch.showModal();
   try { await loadSearchConfig(); } catch (e) { toast('Erro: ' + e.message); }
@@ -773,10 +772,10 @@ $('#btnSaveKeys').addEventListener('click', async (e) => {
 $('#btnRunSearch').addEventListener('click', async (e) => {
   e.preventDefault();
   const body = {
-    niche: $('#sNiche').value.trim(), term: $('#sTerm').value.trim(), city: $('#sCity').value.trim(),
+    term: $('#sTerm').value.trim(), city: $('#sCity').value.trim(),
     state: $('#sState').value.trim(), max: Number($('#sMax').value), useAi: $('#sAi').checked,
   };
-  if (!body.niche || !body.term || !body.city) return toast('Preencha nicho, o que buscar e cidade.');
+  if (!body.term || !body.city) return toast('Preencha o que buscar e a cidade.');
   const btn = $('#btnRunSearch');
   btn.disabled = true;
   btn.textContent = 'Buscando…';

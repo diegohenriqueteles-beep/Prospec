@@ -215,12 +215,10 @@
       <button class="icon-btn" aria-label="Fechar">✕</button>
     </form>
     <div class="modal-body">
-      <label class="field">Nicho (tabela)
-        <input list="searchNicheList" id="sNiche" placeholder="Nome da tabela onde os leads serão gravados">
-        <datalist id="searchNicheList"></datalist>
-      </label>
       <label class="field">O que buscar
-        <input id="sTerm" placeholder="Tipo de empresa ou serviço">
+        <input list="searchNicheList" id="sTerm" placeholder="Tipo de empresa ou serviço">
+        <datalist id="searchNicheList"></datalist>
+        <small>Esse também é o nome da tabela. Se já existir uma tabela com esse nome, os leads novos entram nela.</small>
       </label>
       <label class="field">Cidade
         <input id="sCity" placeholder="Cidade">

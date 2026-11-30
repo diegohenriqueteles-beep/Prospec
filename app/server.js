@@ -438,11 +438,13 @@ async function handle(req, res) {
     const body = await readBody(req);
     const cfg = searchLib.loadConfig(CONFIG_FILE);
     if (!cfg.placesKey) return send(res, 400, { error: 'Cadastre a chave do Google Places primeiro.' });
-    const niche = String(body.niche || '').trim();
     const term = String(body.term || '').trim();
+    // a tabela leva o nome do que foi buscado; reaproveita uma tabela existente com o mesmo nome
+    const typed = term.charAt(0).toUpperCase() + term.slice(1);
+    const niche = db.niches.find((n) => strip(n) === strip(typed)) || typed;
     const city = String(body.city || '').trim();
     const state = String(body.state || '').trim();
-    if (!niche || !term || !city) return send(res, 400, { error: 'Informe nicho, o que buscar e a cidade.' });
+    if (!term || !city) return send(res, 400, { error: 'Informe o que buscar e a cidade.' });
     const query = `${term} em ${city}${state ? ' ' + state : ''}`;
     const places = await searchLib.searchPlaces({ key: cfg.placesKey, query, max: body.max });
     const rows = places.map((pl) => searchLib.placeToRow(pl, extractPhones)).filter((r) => r.name && !r._closed);
