@@ -1,0 +1,5 @@
+# Dados de leads (contatos de terceiros) ficam apenas na máquina local
+data/
+*.xlsx
+*.tmp
+node_modules/

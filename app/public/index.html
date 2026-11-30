@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CRM de Prospecção</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%234f46e5'/><path d='M9 21l5-6 4 4 5-8' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">◆</span>
+      <div>
+        <h1>CRM de Prospecção</h1>
+        <p class="sub" id="syncInfo">Sincronização automática da pasta ativa</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button class="btn ghost" id="btnSync" title="Reler todas as planilhas da pasta CRM">⟳ Sincronizar pasta</button>
+      <button class="btn ghost" id="btnExport">⇩ Exportar Excel</button>
+      <button class="btn primary" id="btnUpload">⇧ Subir planilha</button>
+    </div>
+  </header>
+
+  <nav class="views">
+    <button class="view-btn active" data-view="leads">📋 Leads</button>
+    <button class="view-btn" data-view="today">📨 Envios de hoje <span class="count" id="todayCount"></span></button>
+  </nav>
+
+  <nav class="tabs" id="nicheTabs"></nav>
+
+  <div id="todayView" hidden>
+    <div class="today-head">
+      <div>
+        <h2 id="todayTitle"></h2>
+        <p class="sub">Follow-ups só para quem está como "Mandei prévia". Follow-up 1: 3 a 4 dias úteis depois da prévia · Follow-up 2: 3 a 4 dias úteis depois do follow-up 1. Sábados e domingos não contam.</p>
+      </div>
+      <div class="upcoming" id="upcoming"></div>
+    </div>
+    <div class="weekend" id="weekendNote" hidden>Hoje é fim de semana. Os follow-ups abaixo podem ficar para segunda-feira.</div>
+    <section class="group" id="groupFollow"></section>
+    <section class="group" id="groupNew"></section>
+  </div>
+
+  <div id="leadsView">
+
+  <section class="stats-wrap">
+    <div class="stats" id="stats"></div>
+    <button class="btn link" id="btnMoreStats">Mostrar mais</button>
+  </section>
+
+  <section class="filters">
+    <input type="search" id="fSearch" placeholder="Buscar por nome, cidade, telefone, Instagram…">
+    <select id="fState"><option value="">Todos os estados</option></select>
+    <select id="fCity"><option value="">Todas as cidades</option></select>
+    <select id="fPotential">
+      <option value="">Qualquer potencial</option>
+      <option value="5">Potencial 5</option>
+      <option value="4">Potencial 4+</option>
+      <option value="3">Potencial 3+</option>
+    </select>
+    <select id="fSort">
+      <option value="potential">Ordenar: potencial</option>
+      <option value="rating">Ordenar: nota Google</option>
+      <option value="reviews">Ordenar: nº de avaliações</option>
+      <option value="name">Ordenar: nome A–Z</option>
+      <option value="date">Ordenar: mais recentes</option>
+      <option value="updated">Ordenar: última movimentação</option>
+    </select>
+    <button class="btn link" id="btnClear">Limpar filtros</button>
+  </section>
+
+  <main>
+    <div class="bulkbar" id="bulkbar" hidden>
+      <strong id="bulkCount"></strong>
+      <button class="btn link" id="bulkAll"></button>
+      <select id="bulkFlag"></select>
+      <select id="bulkResult"><option value="">Resultado…</option></select>
+      <button class="btn ghost" id="bulkNumbers">📋 Copiar números</button>
+      <button class="btn ghost" id="bulkNote">📝 Observação</button>
+      <button class="btn ghost danger" id="bulkDelete">Excluir</button>
+      <button class="btn link" id="bulkClear">Cancelar seleção</button>
+    </div>
+    <div class="table-wrap">
+      <table class="leads">
+        <thead>
+          <tr>
+            <th class="sel"><input type="checkbox" id="selPage" title="Selecionar todos desta página"></th>
+            <th>Lead</th>
+            <th>WhatsApp</th>
+            <th>Pot.</th>
+            <th>Últ. atualização</th>
+            <th>Andamento</th>
+            <th>Resultado</th>
+            <th>Observações</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div class="empty" id="empty" hidden></div>
+    </div>
+    <div class="pager" id="pager"></div>
+  </main>
+  </div>
+
+  <!-- Modal: dados do lead -->
+  <dialog id="dlgInfo" class="modal small">
+    <form method="dialog" class="modal-head">
+      <div>
+        <h2 id="infoTitle"></h2>
+        <p class="sub" id="infoSub"></p>
+      </div>
+      <button class="icon-btn" aria-label="Fechar">✕</button>
+    </form>
+    <div class="modal-body">
+      <div class="info-links" id="infoLinks"></div>
+      <dl class="info-grid" id="infoGrid"></dl>
+      <button class="btn ghost" id="infoNotes">📝 Ver observações</button>
+    </div>
+  </dialog>
+
+  <!-- Modal: números dos selecionados -->
+  <dialog id="dlgNumbers" class="modal small">
+    <form method="dialog" class="modal-head">
+      <div>
+        <h2>Números dos selecionados</h2>
+        <p class="sub" id="numbersSub"></p>
+      </div>
+      <button class="icon-btn" aria-label="Fechar">✕</button>
+    </form>
+    <div class="modal-body">
+      <textarea id="numbersText" rows="6" readonly></textarea>
+      <p class="sub" id="numbersSkipped" hidden></p>
+      <div class="modal-actions">
+        <button class="btn primary" id="btnCopyNumbers">Copiar</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Modal: observações -->
+  <dialog id="dlgLead" class="modal">
+    <form method="dialog" class="modal-head">
+      <div>
+        <h2 id="leadTitle"></h2>
+        <p class="sub" id="leadSub"></p>
+      </div>
+      <button class="icon-btn" aria-label="Fechar">✕</button>
+    </form>
+    <div class="modal-body">
+      <div class="lead-links" id="leadLinks"></div>
+      <div class="sale-row" id="saleRow">
+        <label>Valor da venda (R$)
+          <input type="number" min="0" step="0.01" id="saleValue" placeholder="0,00">
+        </label>
+      </div>
+      <h3>Observações</h3>
+      <div class="note-new">
+        <textarea id="noteText" rows="3" placeholder="Escreva uma observação… (Ctrl+Enter para salvar)"></textarea>
+        <button class="btn primary" id="btnAddNote">Salvar observação</button>
+      </div>
+      <ul class="notes" id="notesList"></ul>
+      <details class="history">
+        <summary>Histórico de movimentações</summary>
+        <ul id="historyList"></ul>
+      </details>
+      <div class="danger-zone">
+        <button class="btn link danger" id="btnDeleteLead">Excluir este lead do CRM</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Modal: subir planilha -->
+  <dialog id="dlgUpload" class="modal">
+    <form method="dialog" class="modal-head">
+      <div>
+        <h2>Subir planilha</h2>
+        <p class="sub">Arquivo .xlsx exportado do Google Maps. Leads repetidos são filtrados automaticamente.</p>
+      </div>
+      <button class="icon-btn" aria-label="Fechar">✕</button>
+    </form>
+    <div class="modal-body">
+      <label class="drop" id="drop">
+        <input type="file" id="fileInput" accept=".xlsx,.xls" hidden>
+        <strong>Arraste a planilha aqui</strong>
+        <span>ou clique para escolher o arquivo</span>
+        <em id="fileName"></em>
+      </label>
+      <label class="field">Nicho (tabela)
+        <input list="nicheList" id="uploadNiche" placeholder="Ex.: Estúdios de Tatuagem">
+        <datalist id="nicheList"></datalist>
+        <small>Escolha um nicho existente para <b>atualizar</b>, ou digite um nome novo para criar outro.</small>
+      </label>
+      <div id="preview" class="preview" hidden></div>
+      <div class="modal-actions">
+        <button class="btn ghost" id="btnPreview" disabled>1. Converter e conferir</button>
+        <button class="btn primary" id="btnConfirm" disabled>2. Importar para o CRM</button>
+      </div>
+      <details class="history">
+        <summary>Últimas importações</summary>
+        <ul id="importsList"></ul>
+      </details>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
