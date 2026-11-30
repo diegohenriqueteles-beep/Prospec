@@ -1,6 +1,6 @@
-# Prospec - CRM de Prospecção
+# Gerenciador de Leads
 
-CRM local para gerenciar prospecção de leads. Roda como um servidor Node simples, sem dependências externas, e guarda tudo em um arquivo JSON.
+Gerenciador local de leads e abordagens. Importa planilhas, acompanha o andamento de cada contato e organiza os envios do dia. Não busca leads novos: organiza os que você já tem. Roda como um servidor Node simples, sem dependências externas, e guarda tudo em um arquivo JSON.
 
 ## Requisitos
 
