@@ -19,7 +19,8 @@
     <div class="top-actions">
       <button class="btn ghost" id="btnSync" title="Reler todas as planilhas da pasta CRM">⟳ Sincronizar pasta</button>
       <button class="btn ghost" id="btnExport">⇩ Exportar Excel</button>
-      <button class="btn primary" id="btnUpload">⇧ Subir planilha</button>
+      <button class="btn ghost" id="btnUpload">⇧ Subir planilha</button>
+      <button class="btn primary" id="btnSearch">🔎 Buscar leads</button>
     </div>
   </header>
 
@@ -200,6 +201,58 @@
       <details class="history">
         <summary>Últimas importações</summary>
         <ul id="importsList"></ul>
+      </details>
+    </div>
+  </dialog>
+
+  <!-- Modal: buscar leads (Google Places + IA opcional) -->
+  <dialog id="dlgSearch" class="modal">
+    <form method="dialog" class="modal-head">
+      <div>
+        <h2>Buscar leads</h2>
+        <p class="sub">Pesquisa empresas no Google Maps e grava no CRM. Leads repetidos são ignorados. Cada busca consome a cota da sua chave do Google.</p>
+      </div>
+      <button class="icon-btn" aria-label="Fechar">✕</button>
+    </form>
+    <div class="modal-body">
+      <label class="field">Nicho (tabela)
+        <input list="searchNicheList" id="sNiche" placeholder="Nome da tabela onde os leads serão gravados">
+        <datalist id="searchNicheList"></datalist>
+      </label>
+      <label class="field">O que buscar
+        <input id="sTerm" placeholder="Tipo de empresa ou serviço">
+      </label>
+      <label class="field">Cidade
+        <input id="sCity" placeholder="Cidade">
+      </label>
+      <label class="field">Estado (opcional)
+        <input id="sState" maxlength="2" placeholder="UF">
+      </label>
+      <label class="field">Quantidade máxima
+        <select id="sMax"><option value="20">20</option><option value="40">40</option><option value="60">60</option></select>
+      </label>
+      <label class="field"><span><input type="checkbox" id="sAi"> Dar nota de potencial (1 a 5) com IA</span>
+        <small>Opcional. Precisa da chave da IA e gera um pequeno custo extra.</small>
+      </label>
+      <div id="searchResult" class="preview" hidden></div>
+      <div class="modal-actions">
+        <button class="btn primary" id="btnRunSearch">Buscar e adicionar ao CRM</button>
+      </div>
+      <details class="history" id="keysBox">
+        <summary id="keysSummary">Chaves de API</summary>
+        <label class="field">Chave do Google Places
+          <input type="password" id="kPlaces" placeholder="Cole a chave aqui" autocomplete="off">
+        </label>
+        <label class="field">Chave da IA (Anthropic, opcional)
+          <input type="password" id="kAi" placeholder="Cole a chave aqui" autocomplete="off">
+        </label>
+        <label class="field">Modelo da IA
+          <input id="kModel">
+        </label>
+        <small>As chaves ficam salvas só neste computador, em <code>data/config.json</code>, e não vão para o GitHub.</small>
+        <div class="modal-actions">
+          <button class="btn ghost" id="btnSaveKeys">Salvar chaves</button>
+        </div>
       </details>
     </div>
   </dialog>

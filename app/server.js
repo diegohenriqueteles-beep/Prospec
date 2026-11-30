@@ -11,6 +11,8 @@ const PUBLIC = path.join(__dirname, 'public');
 const DATA_DIR = path.join(ROOT, 'data');
 const DB_FILE = path.join(DATA_DIR, 'crm.json');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
+const CONFIG_FILE = path.join(DATA_DIR, 'config.json'); // chaves de API (fora do Git)
+const searchLib = require('./search.js');
 
 // ---------------------------------------------------------------- banco (JSON)
 
@@ -413,6 +415,48 @@ async function handle(req, res) {
     const parsed = parseWorkbook(Buffer.from(body.data, 'base64'));
     const r = importRows(parsed, niche, body.fileName || 'upload', !!body.dryRun);
     return send(res, 200, r);
+  }
+
+  // ---- busca de leads (Google Places + IA opcional). As chaves nunca voltam para o navegador.
+  if (p === '/api/search/config' && req.method === 'GET') {
+    const cfg = searchLib.loadConfig(CONFIG_FILE);
+    return send(res, 200, { hasPlacesKey: !!cfg.placesKey, hasAiKey: !!cfg.aiKey, aiModel: cfg.aiModel || searchLib.DEFAULT_AI_MODEL });
+  }
+  if (p === '/api/search/config' && req.method === 'PUT') {
+    const body = await readBody(req);
+    const cfg = searchLib.loadConfig(CONFIG_FILE);
+    for (const k of ['placesKey', 'aiKey']) {
+      if (typeof body[k] === 'string' && body[k].trim()) cfg[k] = body[k].trim();
+    }
+    if (body.clear === 'placesKey' || body.clear === 'aiKey') delete cfg[body.clear];
+    if (typeof body.aiModel === 'string' && body.aiModel.trim()) cfg.aiModel = body.aiModel.trim();
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    searchLib.saveConfig(CONFIG_FILE, cfg);
+    return send(res, 200, { hasPlacesKey: !!cfg.placesKey, hasAiKey: !!cfg.aiKey, aiModel: cfg.aiModel || searchLib.DEFAULT_AI_MODEL });
+  }
+  if (p === '/api/search' && req.method === 'POST') {
+    const body = await readBody(req);
+    const cfg = searchLib.loadConfig(CONFIG_FILE);
+    if (!cfg.placesKey) return send(res, 400, { error: 'Cadastre a chave do Google Places primeiro.' });
+    const niche = String(body.niche || '').trim();
+    const term = String(body.term || '').trim();
+    const city = String(body.city || '').trim();
+    const state = String(body.state || '').trim();
+    if (!niche || !term || !city) return send(res, 400, { error: 'Informe nicho, o que buscar e a cidade.' });
+    const query = `${term} em ${city}${state ? ' ' + state : ''}`;
+    const places = await searchLib.searchPlaces({ key: cfg.placesKey, query, max: body.max });
+    const rows = places.map((pl) => searchLib.placeToRow(pl, extractPhones)).filter((r) => r.name && !r._closed);
+    rows.forEach((r) => { r.whatsapp = pickWhatsapp(r.phones); });
+    let aiScored = 0, aiError = '';
+    if (body.useAi && rows.length) {
+      if (!cfg.aiKey) aiError = 'Chave da IA não cadastrada; leads salvos sem nota de potencial.';
+      else {
+        try { aiScored = await searchLib.scorePotential({ key: cfg.aiKey, model: cfg.aiModel, niche, rows }); }
+        catch (e) { aiError = e.message; }
+      }
+    }
+    const r = importRows({ leads: rows, skipped: 0 }, niche, `Google Places: ${query}`, false);
+    return send(res, 200, { ...r, found: places.length, aiScored, aiError });
   }
 
   if (p === '/api/sync' && req.method === 'POST') return send(res, 200, { results: syncFolder(true) });

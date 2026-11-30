@@ -740,6 +740,68 @@ $('#btnConfirm').addEventListener('click', async () => {
   toast(`Importado: ${r.added} novos, ${r.updated} atualizados, ${r.dupInFile + r.otherNiche} repetidos ignorados.`);
 });
 
+// ---------------------------------------------------------------- modal de busca de leads
+
+const dlgSearch = $('#dlgSearch');
+
+async function loadSearchConfig() {
+  const c = await api('/api/search/config');
+  $('#kModel').value = c.aiModel;
+  $('#keysSummary').textContent = `Chaves de API · Google: ${c.hasPlacesKey ? 'cadastrada' : 'faltando'} · IA: ${c.hasAiKey ? 'cadastrada' : 'não usada'}`;
+  $('#keysBox').open = !c.hasPlacesKey;
+  return c;
+}
+
+$('#btnSearch').addEventListener('click', async () => {
+  $('#searchNicheList').innerHTML = state.niches.map((n) => `<option value="${esc(n)}">`).join('');
+  if (state.niche) $('#sNiche').value = state.niche;
+  $('#searchResult').hidden = true;
+  dlgSearch.showModal();
+  try { await loadSearchConfig(); } catch (e) { toast('Erro: ' + e.message); }
+});
+
+$('#btnSaveKeys').addEventListener('click', async (e) => {
+  e.preventDefault();
+  try {
+    await api('/api/search/config', { method: 'PUT', body: { placesKey: $('#kPlaces').value, aiKey: $('#kAi').value, aiModel: $('#kModel').value } });
+    $('#kPlaces').value = $('#kAi').value = '';
+    await loadSearchConfig();
+    toast('Chaves salvas neste computador.');
+  } catch (err) { toast('Erro: ' + err.message); }
+});
+
+$('#btnRunSearch').addEventListener('click', async (e) => {
+  e.preventDefault();
+  const body = {
+    niche: $('#sNiche').value.trim(), term: $('#sTerm').value.trim(), city: $('#sCity').value.trim(),
+    state: $('#sState').value.trim(), max: Number($('#sMax').value), useAi: $('#sAi').checked,
+  };
+  if (!body.niche || !body.term || !body.city) return toast('Preencha nicho, o que buscar e cidade.');
+  const btn = $('#btnRunSearch');
+  btn.disabled = true;
+  btn.textContent = 'Buscando…';
+  try {
+    const r = await api('/api/search', { method: 'POST', body });
+    state.niche = r.niche;
+    await loadState();
+    $('#searchResult').innerHTML = `
+      <div class="grid">
+        <div><b>${r.found}</b><span>encontrados no Google</span></div>
+        <div><b style="color:var(--green)">${r.added}</b><span>leads novos</span></div>
+        <div><b style="color:var(--blue)">${r.updated}</b><span>atualizados</span></div>
+        <div><b style="color:var(--red)">${r.dupInFile + r.otherNiche}</b><span>repetidos ignorados</span></div>
+      </div>
+      ${body.useAi ? `<p>${r.aiError ? 'IA: ' + esc(r.aiError) : `Nota de potencial dada a ${r.aiScored} lead(s).`}</p>` : ''}
+      ${r.samples.added.length ? `<p>Novos: ${r.samples.added.map(esc).join(', ')}${r.added > r.samples.added.length ? '…' : ''}</p>` : ''}`;
+    $('#searchResult').hidden = false;
+  } catch (err) {
+    toast('Erro na busca: ' + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Buscar e adicionar ao CRM';
+  }
+});
+
 // ---------------------------------------------------------------- inicialização
 
 const prefs = loadPrefs();
@@ -751,7 +813,7 @@ loadState().catch((e) => toast('Não consegui falar com o servidor: ' + e.messag
 
 // atualiza sozinho quando a pasta for sincronizada em segundo plano
 setInterval(async () => {
-  if (document.hidden || dlgLead.open || dlgUpload.open || dlgInfo.open) return;
+  if (document.hidden || dlgLead.open || dlgUpload.open || dlgInfo.open || dlgSearch.open) return;
   try {
     const { rev } = await api('/api/rev');
     if (rev !== state.rev) await loadState();

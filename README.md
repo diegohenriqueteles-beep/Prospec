@@ -25,6 +25,17 @@ Prospec/
 └── data/              # (fora do Git) crm.json e backups
 ```
 
+## Buscar leads (opcional)
+
+O botão **Buscar leads** pesquisa empresas no Google Maps (Google Places API) e grava os resultados no CRM, ignorando repetidos. Sem chave cadastrada, o app continua funcionando como organizador.
+
+1. Crie uma chave de API do Google Cloud com a **Places API (New)** ativada.
+2. Em **Buscar leads > Chaves de API**, cole a chave e salve.
+3. Informe o nicho, o que buscar e a cidade. Cada busca traz até 60 resultados e consome a cota da sua chave.
+4. Opcional: cadastre uma chave da Anthropic para dar nota de potencial (1 a 5) aos leads. A IA usa só os dados do Google e não busca informações novas.
+
+As chaves ficam em `data/config.json`, só no seu computador, fora do Git. O Google não informa o Instagram, então esse campo fica vazio.
+
 ## Funcionalidades
 
 - Cadastro e organização de leads, com etapa de andamento (mensagem enviada, ligação, respondeu).
