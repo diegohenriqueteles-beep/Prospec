@@ -1,10 +1,10 @@
 # Gerenciador de Leads
 
-Gerenciador local de leads e abordagens. Importa planilhas, acompanha o andamento de cada contato e organiza os envios do dia. Não busca leads novos: organiza os que você já tem. Roda como um servidor Node simples, sem dependências externas, e guarda tudo em um arquivo JSON.
+Gerenciador local de leads e abordagens. Importa planilhas de qualquer formato, acompanha o andamento de cada contato e organiza os envios do dia. Roda como um servidor Node simples, sem dependências externas, e guarda tudo em um banco SQLite local.
 
 ## Requisitos
 
-- [Node.js](https://nodejs.org/) (LTS)
+- [Node.js](https://nodejs.org/) 22.13 ou mais novo (recomendado: a versão LTS atual). O SQLite já vem embutido no Node.
 
 ## Como usar
 
@@ -13,17 +13,15 @@ Gerenciador local de leads e abordagens. Importa planilhas, acompanha o andament
 
 Para usar outra porta: `set PORT=4000` antes de iniciar.
 
-## Estrutura
+## Importar planilhas
 
-```
-Prospec/
-├── Abrir CRM.bat      # inicia o servidor e abre o navegador
-├── app/
-│   ├── server.js      # servidor HTTP, API e leitura/escrita de planilhas
-│   ├── public/        # interface (index.html, app.js, style.css)
-│   └── vendor/        # biblioteca SheetJS (xlsx) embutida
-└── data/              # (fora do Git) crm.json e backups
-```
+O botão **Subir planilha** aceita qualquer `.xlsx`, mesmo fora do padrão:
+
+1. Escolha o arquivo e o nome da tabela (nova ou existente).
+2. O app sugere a aba, a linha do cabeçalho e a coluna de cada campo (nome, telefone, cidade, site etc.). Confira e ajuste o que precisar. Para planilhas sem cabeçalho, use `0` na linha do cabeçalho.
+3. Clique em **Converter e conferir** para ver quantos leads são novos e quantos repetidos, e depois em **Importar para o CRM**.
+
+Só o campo **Nome** é obrigatório. Leads repetidos (mesmo telefone, link do Maps ou nome na mesma cidade) são ignorados.
 
 ## Buscar leads (opcional)
 
@@ -36,15 +34,31 @@ O botão **Buscar leads** pesquisa empresas no Google Maps (Google Places API) e
 
 As chaves ficam em `data/config.json`, só no seu computador, fora do Git. O Google não informa o Instagram, então esse campo fica vazio.
 
+## Estrutura
+
+```
+Gerenciador de Leads/
+├── Abrir CRM.bat      # inicia o servidor e abre o navegador
+├── app/
+│   ├── server.js      # servidor HTTP, banco SQLite, API e importação
+│   ├── search.js      # busca de leads (Google Places e IA opcional)
+│   ├── public/        # interface (index.html, app.js, style.css)
+│   └── vendor/        # biblioteca SheetJS (xlsx) embutida
+└── data/              # (fora do Git) crm.sqlite, backups e config.json
+```
+
+## Dados e backups
+
+- Os leads ficam em `data/crm.sqlite`. Um backup por dia é salvo em `data/backups/` (os 14 mais recentes são mantidos).
+- Se existir um `data/crm.json` de uma versão anterior, ele é migrado para o SQLite na primeira execução e renomeado para `crm.json.migrado`.
+- O botão **Exportar Excel** gera uma planilha com todos os leads e o andamento.
+- `data/` e `*.xlsx` estão no `.gitignore`, porque contêm contatos de terceiros. O repositório guarda só o código. Para usar em outra máquina, copie a pasta `data/`.
+
 ## Funcionalidades
 
 - Cadastro e organização de leads, com etapa de andamento (mensagem enviada, ligação, respondeu).
-- Importação e exportação de planilhas `.xlsx`.
-- Backups automáticos em `data/backups/`.
-
-## Dados e privacidade
-
-As pastas e arquivos com leads (`data/` e `*.xlsx`) estão no `.gitignore`, porque contêm contatos de terceiros. O repositório guarda só o código. Para usar em outra máquina, copie `data/` manualmente.
+- Follow-ups, observações por lead, envios do dia e ações em lote.
+- Importação de planilhas com mapeamento de colunas e exportação para `.xlsx`.
 
 ## Licença
 

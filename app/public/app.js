@@ -1,5 +1,6 @@
 // CRM de Prospecção — interface
 const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const norm = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
@@ -59,12 +60,11 @@ async function api(path, opts = {}) {
 
 async function loadState() {
   const s = await api('/api/state');
-  Object.assign(state, { leads: s.leads, niches: s.niches, imports: s.imports, files: s.files, rev: s.rev });
+  Object.assign(state, { leads: s.leads, niches: s.niches, imports: s.imports, rev: s.rev });
   if (state.niche && !state.niches.includes(state.niche)) state.niche = '';
   const ids = new Set(s.leads.map((l) => l.id));
   state.selected.forEach((id) => { if (!ids.has(id)) state.selected.delete(id); });
-  const fileCount = Object.keys(s.files).length;
-  $('#syncInfo').textContent = `Sincronização automática ativa · ${fileCount} planilha${fileCount === 1 ? '' : 's'} na pasta CRM`;
+  $('#syncInfo').textContent = `${state.leads.length} lead${state.leads.length === 1 ? '' : 's'} em ${state.niches.length} tabela${state.niches.length === 1 ? '' : 's'}`;
   render();
 }
 
@@ -476,15 +476,6 @@ $('#btnExport').addEventListener('click', () => {
   location.href = '/api/export' + (state.niche ? `?niche=${encodeURIComponent(state.niche)}` : '');
 });
 
-$('#btnSync').addEventListener('click', async () => {
-  const { results } = await api('/api/sync', { method: 'POST' });
-  await loadState();
-  const added = results.reduce((s, r) => s + (r.added || 0), 0);
-  const updated = results.reduce((s, r) => s + (r.updated || 0), 0);
-  const errors = results.filter((r) => r.error);
-  toast(errors.length ? `Não consegui ler: ${errors.map((r) => r.source).join(', ')} (feche o arquivo no Excel e tente de novo)` : `Pasta sincronizada: ${added} novos, ${updated} atualizados.`);
-});
-
 // ---------------------------------------------------------------- modal com os dados do lead
 
 const dlgInfo = $('#dlgInfo');
@@ -673,17 +664,57 @@ function pickFile(file) {
   if (!file) return;
   if (!/\.xlsx?$/i.test(file.name)) return toast('Escolha um arquivo .xlsx do Excel.');
   upload.file = file;
+  upload.data = null;
   $('#fileName').textContent = file.name;
   const guess = nicheFromFileName(file.name);
   const existing = state.niches.find((n) => norm(n) === norm(guess));
   $('#uploadNiche').value = existing || guess;
   $('#preview').hidden = true;
+  $('#mapBox').hidden = true;
   $('#btnConfirm').disabled = true;
-  $('#btnPreview').disabled = false;
+  $('#btnPreview').disabled = true;
   const reader = new FileReader();
-  reader.onload = () => { upload.data = reader.result.split(',')[1]; };
+  reader.onload = async () => {
+    upload.data = reader.result.split(',')[1];
+    await inspectUpload();
+  };
   reader.readAsDataURL(file);
 }
+
+// ---- mapeamento de colunas (aceita planilhas fora do padrão)
+const MAP_FIELDS = [
+  ['name', 'Nome *'], ['city', 'Cidade'], ['state', 'Estado (UF)'], ['phone', 'Telefone / WhatsApp'],
+  ['instagram', 'Instagram'], ['maps', 'Link do Google Maps'], ['site', 'Site'], ['address', 'Endereço'],
+  ['reviews', 'Nº de avaliações'], ['rating', 'Nota'], ['potential', 'Potencial (1 a 5)'], ['date', 'Data de prospecção'],
+];
+
+async function inspectUpload(sheet, headerRow) {
+  try {
+    const info = await api('/api/import/inspect', { method: 'POST', body: { data: upload.data, sheet, headerRow } });
+    upload.info = info;
+    $('#mapSheet').innerHTML = info.sheets.map((s) => `<option ${s === info.sheet ? 'selected' : ''}>${esc(s)}</option>`).join('');
+    $('#mapHeaderRow').value = info.headerRow;
+    $('#mapRows').innerHTML = MAP_FIELDS.map(([key, label]) => {
+      const opts = info.columns.map((c) => `<option value="${c.index}" ${info.mapping[key] === c.index ? 'selected' : ''}>${esc(c.header)}${c.samples.length ? ' — ex.: ' + esc(c.samples[0]) : ''}</option>`).join('');
+      return `<tr><td>${label}</td><td><select data-field="${key}"><option value="">(não importar)</option>${opts}</select></td></tr>`;
+    }).join('');
+    $('#mapInfo').textContent = `${info.rowCount} linha(s) de dados na aba "${info.sheet}".`;
+    $('#mapBox').hidden = false;
+    $('#btnPreview').disabled = false;
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+function currentMapping() {
+  const mapping = {};
+  $$('#mapRows select').forEach((s) => { if (s.value !== '') mapping[s.dataset.field] = Number(s.value); });
+  return mapping;
+}
+
+$('#mapSheet').addEventListener('change', (e) => inspectUpload(e.target.value));
+$('#mapHeaderRow').addEventListener('change', (e) => inspectUpload($('#mapSheet').value, Math.max(0, parseInt(e.target.value, 10) || 0)));
+$('#mapRows').addEventListener('change', () => { $('#btnConfirm').disabled = true; $('#preview').hidden = true; });
 
 $('#fileInput').addEventListener('change', (e) => pickFile(e.target.files[0]));
 const drop = $('#drop');
@@ -697,7 +728,9 @@ async function runImport(dryRun) {
   const niche = $('#uploadNiche').value.trim();
   if (!niche) return toast('Informe o nicho da planilha.');
   try {
-    return await api('/api/import', { method: 'POST', body: { fileName: upload.file.name, niche, data: upload.data, dryRun } });
+    const mapping = currentMapping();
+    if (mapping.name === undefined) return toast('Indique qual coluna é o nome do lead.');
+    return await api('/api/import', { method: 'POST', body: { fileName: upload.file.name, niche, data: upload.data, dryRun, sheet: $('#mapSheet').value, headerRow: parseInt($('#mapHeaderRow').value, 10) || 0, mapping } });
   } catch (e) {
     toast('Erro ao ler a planilha: ' + e.message);
   }
@@ -732,6 +765,7 @@ $('#btnConfirm').addEventListener('click', async () => {
   dlgUpload.close();
   upload.file = upload.data = null;
   $('#fileName').textContent = '';
+  $('#mapBox').hidden = true;
   $('#fileInput').value = '';
   $('#preview').hidden = true;
   $('#btnPreview').disabled = $('#btnConfirm').disabled = true;

@@ -13,11 +13,10 @@
       <span class="logo">◆</span>
       <div>
         <h1>Gerenciador de Leads</h1>
-        <p class="sub" id="syncInfo">Sincronização automática da pasta ativa</p>
+        <p class="sub" id="syncInfo"></p>
       </div>
     </div>
     <div class="top-actions">
-      <button class="btn ghost" id="btnSync" title="Reler todas as planilhas da pasta CRM">⟳ Sincronizar pasta</button>
       <button class="btn ghost" id="btnExport">⇩ Exportar Excel</button>
       <button class="btn ghost" id="btnUpload">⇧ Subir planilha</button>
       <button class="btn primary" id="btnSearch">🔎 Buscar leads</button>
@@ -177,7 +176,7 @@
     <form method="dialog" class="modal-head">
       <div>
         <h2>Subir planilha</h2>
-        <p class="sub">Arquivo .xlsx exportado do Google Maps. Leads repetidos são filtrados automaticamente.</p>
+        <p class="sub">Qualquer planilha .xlsx. Você escolhe quais colunas são o nome, telefone etc. Leads repetidos são filtrados automaticamente.</p>
       </div>
       <button class="icon-btn" aria-label="Fechar">✕</button>
     </form>
@@ -193,6 +192,14 @@
         <datalist id="nicheList"></datalist>
         <small>Escolha um nicho existente para <b>atualizar</b>, ou digite um nome novo para criar outro.</small>
       </label>
+      <div id="mapBox" class="mapbox" hidden>
+        <div class="map-top">
+          <label class="field">Aba <select id="mapSheet"></select></label>
+          <label class="field">Linha do cabeçalho <input type="number" min="0" id="mapHeaderRow"><small>0 = planilha sem cabeçalho</small></label>
+        </div>
+        <p class="sub" id="mapInfo"></p>
+        <table class="map-table"><thead><tr><th>Campo do CRM</th><th>Coluna da planilha</th></tr></thead><tbody id="mapRows"></tbody></table>
+      </div>
       <div id="preview" class="preview" hidden></div>
       <div class="modal-actions">
         <button class="btn ghost" id="btnPreview" disabled>1. Converter e conferir</button>

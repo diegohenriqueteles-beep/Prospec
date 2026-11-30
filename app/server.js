@@ -1,29 +1,51 @@
-// CRM de Prospecção — servidor local (Node puro, sem dependências externas)
+// Gerenciador de Leads — servidor local (Node puro, sem dependências externas)
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const XLSX = require('./vendor/xlsx.full.min.js');
+let DatabaseSync;
+try { ({ DatabaseSync } = require('node:sqlite')); } catch {
+  console.error('\n  Este programa precisa do Node.js 22.13 ou mais novo (recomendado: versão LTS atual em nodejs.org).');
+  console.error('  Versão instalada: ' + process.version + '\n');
+  process.exit(1);
+}
 
 const PORT = Number(process.env.PORT) || 3535;
-const ROOT = path.resolve(__dirname, '..');          // pasta CRM (onde ficam as planilhas)
+const ROOT = path.resolve(__dirname, '..');
 const PUBLIC = path.join(__dirname, 'public');
 const DATA_DIR = path.join(ROOT, 'data');
-const DB_FILE = path.join(DATA_DIR, 'crm.json');
+const DB_FILE = path.join(DATA_DIR, 'crm.sqlite');
+const LEGACY_JSON = path.join(DATA_DIR, 'crm.json');   // formato antigo, migrado automaticamente
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json'); // chaves de API (fora do Git)
 const searchLib = require('./search.js');
 
-// ---------------------------------------------------------------- banco (JSON)
+// ---------------------------------------------------------------- banco (SQLite)
 
-function emptyDb() {
-  return { version: 1, leads: [], niches: [], files: {}, imports: [] };
-}
+fs.mkdirSync(DATA_DIR, { recursive: true });
+const sql = new DatabaseSync(DB_FILE);
+sql.exec(`
+  CREATE TABLE IF NOT EXISTS leads (
+    id TEXT PRIMARY KEY, niche TEXT NOT NULL, name TEXT, city TEXT, state TEXT,
+    stage TEXT, result TEXT, place_id TEXT, updated_at TEXT, data TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_leads_niche ON leads(niche);
+  CREATE INDEX IF NOT EXISTS idx_leads_place ON leads(place_id);
+  CREATE TABLE IF NOT EXISTS niches (name TEXT PRIMARY KEY, pos INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS imports (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, data TEXT NOT NULL);
+`);
+
+const savedJson = new Map(); // id -> JSON gravado, para gravar só o que mudou
 
 function loadDb() {
-  let data;
-  try { data = Object.assign(emptyDb(), JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))); }
-  catch { return emptyDb(); }
+  const data = { leads: [], niches: [], imports: [] };
+  for (const r of sql.prepare('SELECT id, data FROM leads ORDER BY rowid').all()) {
+    savedJson.set(r.id, r.data);
+    data.leads.push(JSON.parse(r.data));
+  }
+  data.niches = sql.prepare('SELECT name FROM niches ORDER BY pos').all().map((r) => r.name);
+  data.imports = sql.prepare('SELECT data FROM imports ORDER BY id DESC LIMIT 200').all().map((r) => JSON.parse(r.data));
   // versões antigas guardavam o andamento como 3 marcações; agora é um valor só
   for (const l of data.leads) {
     if (l.stage !== undefined) continue;
@@ -38,15 +60,66 @@ let db = loadDb();
 let rev = Date.now();
 
 function saveDb() {
-  fs.mkdirSync(BACKUP_DIR, { recursive: true });
-  const tmp = DB_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(db));
-  fs.renameSync(tmp, DB_FILE);
-  // um backup por dia
-  const day = new Date().toISOString().slice(0, 10);
-  const bk = path.join(BACKUP_DIR, `crm-${day}.json`);
-  if (!fs.existsSync(bk)) fs.copyFileSync(DB_FILE, bk);
+  const upsert = sql.prepare(`
+    INSERT INTO leads (id, niche, name, city, state, stage, result, place_id, updated_at, data)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET niche=excluded.niche, name=excluded.name, city=excluded.city, state=excluded.state,
+      stage=excluded.stage, result=excluded.result, place_id=excluded.place_id, updated_at=excluded.updated_at, data=excluded.data`);
+  sql.exec('BEGIN');
+  try {
+    const alive = new Set();
+    for (const l of db.leads) {
+      alive.add(l.id);
+      const json = JSON.stringify(l);
+      if (savedJson.get(l.id) === json) continue;
+      upsert.run(l.id, l.niche || '', l.name || '', l.city || '', l.state || '', l.stage || '', l.result || '', l.placeId || '', l.updatedAt || '', json);
+      savedJson.set(l.id, json);
+    }
+    const del = sql.prepare('DELETE FROM leads WHERE id = ?');
+    for (const id of [...savedJson.keys()]) if (!alive.has(id)) { del.run(id); savedJson.delete(id); }
+    sql.exec('DELETE FROM niches');
+    const insNiche = sql.prepare('INSERT INTO niches (name, pos) VALUES (?, ?)');
+    db.niches.forEach((n, i) => insNiche.run(n, i));
+    sql.exec('DELETE FROM imports');
+    const insImport = sql.prepare('INSERT INTO imports (at, data) VALUES (?, ?)');
+    [...db.imports].reverse().forEach((i) => insImport.run(i.at, JSON.stringify(i)));
+    sql.exec('COMMIT');
+  } catch (e) { sql.exec('ROLLBACK'); throw e; }
+  dailyBackup();
   rev = Date.now();
+}
+
+// um backup por dia (cópia consistente do banco); mantém os 14 mais recentes
+function dailyBackup() {
+  try {
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    const day = new Date().toISOString().slice(0, 10);
+    const bk = path.join(BACKUP_DIR, `crm-${day}.sqlite`);
+    if (!fs.existsSync(bk)) sql.exec(`VACUUM INTO '${bk.replace(/'/g, "''")}'`);
+    const old = fs.readdirSync(BACKUP_DIR).filter((f) => /^crm-.*\.sqlite$/.test(f)).sort().slice(0, -14);
+    old.forEach((f) => fs.unlinkSync(path.join(BACKUP_DIR, f)));
+  } catch (e) { console.log('Não consegui criar o backup do dia:', e.message); }
+}
+
+// migração única: se existir um crm.json antigo e o banco estiver vazio, traz os dados para o SQLite
+if (!db.leads.length && fs.existsSync(LEGACY_JSON)) {
+  try {
+    const old = JSON.parse(fs.readFileSync(LEGACY_JSON, 'utf8'));
+    if ((old.leads || []).length) {
+      db.leads = old.leads;
+      db.niches = old.niches || [];
+      db.imports = old.imports || [];
+      for (const l of db.leads) {
+        if (l.stage !== undefined) continue;
+        const f = l.flags || {};
+        l.stage = f.replied ? 'replied' : f.called ? 'called' : f.msg ? 'msg' : '';
+        l.stageAt = l.stage ? f[l.stage] : null;
+      }
+      saveDb();
+      console.log(`[migração] ${db.leads.length} leads trazidos de crm.json para o SQLite.`);
+    }
+    fs.renameSync(LEGACY_JSON, LEGACY_JSON + '.migrado');
+  } catch (e) { console.log('Não consegui migrar o crm.json antigo:', e.message); }
 }
 
 const uid = () => crypto.randomBytes(6).toString('hex');
@@ -125,48 +198,95 @@ function nicheFromFileName(fileName) {
   return (m ? m[1] : base).trim();
 }
 
-// Lê a planilha e devolve linhas normalizadas + status vindos da aba de acompanhamento.
-function parseWorkbook(buffer) {
-  const wb = XLSX.read(buffer, { type: 'buffer' });
-  const sheetName = wb.SheetNames.find((n) => /prospec/i.test(n)) || wb.SheetNames[0];
-  const rows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { header: 1, defval: '' });
-  const headerIdx = rows.findIndex((r) => {
-    const m = mapHeader(r);
-    return m.name !== undefined && (m.phone !== undefined || m.maps !== undefined);
-  });
-  if (headerIdx < 0) throw new Error('Não encontrei o cabeçalho (preciso de colunas de Nome e Telefone ou Google Maps).');
-  const col = mapHeader(rows[headerIdx]);
-  const get = (r, k) => (col[k] === undefined ? '' : r[col[k]]);
+// ---------------------------------------------------------------- leitura de planilhas (qualquer formato)
 
-  // Status de negociação da aba "Acompanhamento de Vendas", se existir
-  const negotiation = {};
-  const accName = wb.SheetNames.find((n) => /acompanhamento|vendas/i.test(n));
-  if (accName) {
-    const acc = XLSX.utils.sheet_to_json(wb.Sheets[accName], { header: 1, defval: '' });
-    const h = acc[0] || [];
-    const iNeg = h.findIndex((c) => /negocia/i.test(c));
-    const iMaps = h.findIndex((c) => /maps/i.test(c));
-    const iName = h.findIndex((c) => /^nome/i.test(c));
-    const iBuy = h.findIndex((c) => /comprou/i.test(c));
-    const iVal = h.findIndex((c) => /valor/i.test(c));
-    acc.slice(1).forEach((r) => {
-      const key = placeIdOf(r[iMaps]) || strip(r[iName]);
-      if (!key) return;
-      negotiation[key] = { status: String(r[iNeg] ?? ''), bought: String(r[iBuy] ?? ''), value: num(r[iVal]) };
+const FIELD_KEYS = ['name', 'city', 'state', 'phone', 'instagram', 'maps', 'site', 'address', 'reviews', 'rating', 'potential', 'date'];
+
+const sheetRows = (wb, name) => XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: '' });
+
+// Primeira linha (entre as 20 primeiras) que parece um cabeçalho: tem coluna de nome e mais algo reconhecível.
+function guessHeader(rows) {
+  for (let i = 0; i < Math.min(rows.length, 20); i++) {
+    const m = mapHeader(rows[i]);
+    if (m.name !== undefined && Object.keys(m).length >= 2) return i;
+  }
+  return -1;
+}
+
+// Sem cabeçalho: deduz o conteúdo das colunas pelos valores.
+function guessByContent(rows, headerRow) {
+  const body = rows.slice(headerRow, headerRow + 30);
+  const ncols = Math.max(0, ...body.map((r) => r.length));
+  const map = {};
+  for (let c = 0; c < ncols; c++) {
+    const vals = body.map((r) => String(r[c] ?? '').trim()).filter(Boolean);
+    if (!vals.length) continue;
+    const share = (re) => vals.filter((v) => re.test(v)).length / vals.length;
+    let key;
+    if (share(/instagram\.com|^@[\w.]+$/i) > 0.5) key = 'instagram';
+    else if (share(/google\.[a-z.]+\/maps|maps\.app\.goo\.gl|goo\.gl\/maps/i) > 0.5) key = 'maps';
+    else if (share(/^(https?:\/\/|www\.)/i) > 0.5) key = 'site';
+    else if (share(/\(?\d{2}\)?[\s.-]*9?\d{4}[\s.-]?\d{4}/) > 0.6) key = 'phone';
+    else if (share(/^[A-Za-z]{2}$/) > 0.8) key = 'state';
+    if (key && map[key] === undefined) map[key] = c;
+  }
+  // o nome costuma ser a primeira coluna de texto livre ainda sem uso
+  if (map.name === undefined) {
+    const used = new Set(Object.values(map));
+    for (let c = 0; c < ncols; c++) {
+      if (used.has(c)) continue;
+      const vals = body.map((r) => String(r[c] ?? '').trim()).filter(Boolean);
+      if (vals.length && vals.filter((v) => /[A-Za-zÀ-ú]{3}/.test(v) && !/^\d+([.,]\d+)?$/.test(v)).length / vals.length > 0.7) { map.name = c; break; }
+    }
+  }
+  return map;
+}
+
+// Abre a planilha e descreve uma aba: colunas, amostras e sugestão de mapeamento.
+function inspectWorkbook(buffer, sheet, headerRowReq) {
+  const wb = XLSX.read(buffer, { type: 'buffer' });
+  const name = wb.SheetNames.includes(sheet) ? sheet : (wb.SheetNames.find((n) => /prospec/i.test(n)) || wb.SheetNames[0]);
+  const rows = sheetRows(wb, name);
+  let headerRow;   // 1-based; 0 = planilha sem cabeçalho
+  if (Number.isInteger(headerRowReq) && headerRowReq >= 0) headerRow = Math.min(headerRowReq, rows.length);
+  else { const g = guessHeader(rows); const firstLooksLikeData = (rows[0] || []).some((c) => /\d{4}[\s.-]?\d{4}|^https?:\/\//i.test(String(c))); headerRow = g >= 0 ? g + 1 : (rows.length && !firstLooksLikeData ? 1 : 0); }
+  const mapping = headerRow > 0 ? mapHeader(rows[headerRow - 1]) : {};
+  if (mapping.name === undefined) Object.assign(mapping, guessByContent(rows, headerRow), mapping);
+  const body = rows.slice(headerRow);
+  const ncols = Math.max(0, ...rows.slice(0, 50).map((r) => r.length));
+  const letter = (i) => (i >= 26 ? String.fromCharCode(64 + Math.floor(i / 26)) : '') + String.fromCharCode(65 + (i % 26));
+  const columns = [];
+  for (let i = 0; i < ncols; i++) {
+    const head = headerRow > 0 ? String(rows[headerRow - 1][i] ?? '').trim() : '';
+    columns.push({
+      index: i,
+      header: head || `Coluna ${letter(i)}`,
+      samples: body.map((r) => String(r[i] ?? '').trim()).filter(Boolean).slice(0, 3).map((s) => s.slice(0, 50)),
     });
   }
+  return { sheets: wb.SheetNames, sheet: name, headerRow, rowCount: body.length, columns, mapping };
+}
+
+// Lê as linhas da aba usando o mapeamento escolhido pelo usuário (campo -> índice da coluna).
+function parseSheet(buffer, sheet, headerRow, mapping) {
+  const wb = XLSX.read(buffer, { type: 'buffer' });
+  const name = wb.SheetNames.includes(sheet) ? sheet : wb.SheetNames[0];
+  const rows = sheetRows(wb, name);
+  const col = {};
+  for (const k of FIELD_KEYS) { const v = mapping && mapping[k]; if (Number.isInteger(v) && v >= 0) col[k] = v; }
+  if (col.name === undefined) throw new Error('Indique qual coluna é o nome do lead.');
+  const get = (r, k) => (col[k] === undefined ? '' : r[col[k]] ?? '');
 
   const leads = [];
   let skipped = 0;
-  for (const r of rows.slice(headerIdx + 1)) {
-    const name = String(get(r, 'name')).trim();
-    if (!name) { if (r.some((c) => c !== '')) skipped++; continue; }
+  for (const r of rows.slice(Math.max(0, Number(headerRow) || 0))) {
+    const nm = String(get(r, 'name')).trim();
+    if (!nm) { if (r.some((c) => c !== '')) skipped++; continue; }
     const phoneRaw = String(get(r, 'phone')).trim();
     const { phones, waLink } = extractPhones(phoneRaw);
     const maps = String(get(r, 'maps')).trim();
-    const placeId = placeIdOf(maps);
     leads.push({
-      name,
+      name: nm,
       city: String(get(r, 'city')).trim(),
       state: String(get(r, 'state')).trim().toUpperCase(),
       phoneRaw,
@@ -175,17 +295,17 @@ function parseWorkbook(buffer) {
       waLink,
       instagram: String(get(r, 'instagram')).trim(),
       maps,
-      placeId,
+      placeId: placeIdOf(maps),
       address: String(get(r, 'address')).trim(),
       site: String(get(r, 'site')).trim(),
       reviews: num(get(r, 'reviews')),
       rating: num(get(r, 'rating')),
       potential: num(get(r, 'potential')),
       prospectDate: excelDate(get(r, 'date')),
-      _neg: negotiation[placeId] || negotiation[strip(name)] || null,
+      _neg: null,
     });
   }
-  return { leads, skipped, sheetName };
+  return { leads, skipped, sheetName: name };
 }
 
 // ---------------------------------------------------------------- deduplicação
@@ -286,41 +406,6 @@ function importRows(parsed, niche, source, dryRun) {
   return res;
 }
 
-// ---------------------------------------------------------------- sincronização da pasta
-
-const isSheet = (f) => /\.xlsx$/i.test(f) && !f.startsWith('~$');
-
-function syncFolder(force = false) {
-  const results = [];
-  for (const f of fs.readdirSync(ROOT).filter(isSheet)) {
-    const full = path.join(ROOT, f);
-    let stat;
-    try { stat = fs.statSync(full); } catch { continue; }
-    const known = db.files[f];
-    if (!force && known && known.mtime === stat.mtimeMs) continue;
-    try {
-      const parsed = parseWorkbook(fs.readFileSync(full));
-      const niche = (known && known.niche) || nicheFromFileName(f);
-      const r = importRows(parsed, niche, f, false);
-      db.files[f] = { niche, mtime: stat.mtimeMs, at: now() };
-      saveDb();
-      results.push(r);
-      console.log(`[sync] ${f} → ${niche}: +${r.added} novos, ${r.updated} atualizados, ${r.dupInFile + r.otherNiche} duplicados`);
-    } catch (e) {
-      // arquivo pode estar aberto/sendo salvo pelo Excel; tenta de novo no próximo ciclo
-      console.log(`[sync] não consegui ler ${f}: ${e.message}`);
-      results.push({ source: f, error: e.message });
-    }
-  }
-  return results;
-}
-
-let syncTimer = null;
-function scheduleSync() {
-  clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => syncFolder(), 2000);
-}
-
 // ---------------------------------------------------------------- exportação
 
 const RESULT_LABEL = { '': 'Em aberto', nao_respondeu: 'Não respondeu', convertido: 'Convertido', sem_interesse: 'Sem interesse', interessado: 'Interessado (não fechou)', numero_inexistente: 'Número inexistente' };
@@ -405,14 +490,23 @@ async function handle(req, res) {
   }
 
   if (p === '/api/state' && req.method === 'GET') {
-    return send(res, 200, { rev, niches: db.niches, leads: db.leads, imports: db.imports.slice(0, 30), files: db.files, folder: ROOT });
+    return send(res, 200, { rev, niches: db.niches, leads: db.leads, imports: db.imports.slice(0, 30) });
+  }
+
+  // descreve uma aba da planilha (colunas, amostras, sugestão de mapeamento)
+  if (p === '/api/import/inspect' && req.method === 'POST') {
+    const body = await readBody(req);
+    try { return send(res, 200, inspectWorkbook(Buffer.from(body.data, 'base64'), body.sheet, Number.isInteger(body.headerRow) ? body.headerRow : undefined)); }
+    catch (e) { return send(res, 400, { error: 'Não consegui abrir a planilha: ' + e.message }); }
   }
   if (p === '/api/rev') return send(res, 200, { rev });
 
   if (p === '/api/import' && req.method === 'POST') {
     const body = await readBody(req);
     const niche = String(body.niche || '').trim() || nicheFromFileName(body.fileName || 'Planilha');
-    const parsed = parseWorkbook(Buffer.from(body.data, 'base64'));
+    let parsed;
+    try { parsed = parseSheet(Buffer.from(body.data, 'base64'), body.sheet, body.headerRow, body.mapping); }
+    catch (e) { return send(res, 400, { error: e.message }); }
     const r = importRows(parsed, niche, body.fileName || 'upload', !!body.dryRun);
     return send(res, 200, r);
   }
@@ -461,15 +555,12 @@ async function handle(req, res) {
     return send(res, 200, { ...r, found: places.length, aiScored, aiError });
   }
 
-  if (p === '/api/sync' && req.method === 'POST') return send(res, 200, { results: syncFolder(true) });
-
   if (p === '/api/niches' && req.method === 'PATCH') {
     const { from, to } = await readBody(req);
     const name = String(to || '').trim();
     if (!name || !db.niches.includes(from)) return send(res, 400, { error: 'Nicho inválido' });
     db.niches = db.niches.map((n) => (n === from ? name : n)).filter((n, i, a) => a.indexOf(n) === i);
     db.leads.forEach((l) => { if (l.niche === from) l.niche = name; });
-    Object.values(db.files).forEach((f) => { if (f.niche === from) f.niche = name; });
     saveDb();
     return send(res, 200, { ok: true });
   }
@@ -525,12 +616,8 @@ const server = http.createServer((req, res) => {
   handle(req, res).catch((e) => { console.error(e); send(res, 500, { error: e.message }); });
 });
 
-syncFolder();
-try { fs.watch(ROOT, (ev, f) => { if (f && isSheet(f)) scheduleSync(); }); } catch (e) { console.log('Monitoramento da pasta indisponível:', e.message); }
-setInterval(() => syncFolder(), 60_000); // garantia caso o watch perca algum evento
-
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`\n  CRM rodando em http://localhost:${PORT}`);
-  console.log(`  Pasta monitorada: ${ROOT}`);
+  console.log(`\n  Gerenciador de Leads rodando em http://localhost:${PORT}`);
+  console.log(`  Banco de dados: ${DB_FILE}`);
   console.log('  Feche esta janela para desligar o CRM.\n');
 });

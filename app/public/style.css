@@ -318,3 +318,11 @@ button.lead-name:hover { color: var(--brand); text-decoration: underline; }
   .trow .phone, .trow .tinfo { grid-column: 1; }
 }
 .result.s-preview { background: #f3e8ff; border-color: #d8b4fe; color: #7e22ce; }
+
+.mapbox { display: flex; flex-direction: column; gap: 10px; }
+.map-top { display: grid; grid-template-columns: 1fr 160px; gap: 12px; }
+.map-top select, .map-table select, #mapHeaderRow { width: 100%; padding: 8px 10px; border: 1px solid #d5d8e3; border-radius: 8px; font: inherit; background: #fff; }
+.map-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.map-table th { text-align: left; padding: 4px 6px; color: var(--muted); font-weight: 600; }
+.map-table td { padding: 3px 6px; }
+.map-table td:first-child { width: 38%; font-weight: 600; }
