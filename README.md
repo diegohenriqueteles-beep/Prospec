@@ -1,6 +1,6 @@
 # Prospec - CRM de Prospecção
 
-CRM local para gerenciar prospecção de leads por nicho (ex.: Estúdios de Tatuagem, Móveis Planejados). Roda como um servidor Node simples, sem dependências externas, e guarda tudo em um arquivo JSON.
+CRM local para gerenciar prospecção de leads. Roda como um servidor Node simples, sem dependências externas, e guarda tudo em um arquivo JSON.
 
 ## Requisitos
 
@@ -27,7 +27,7 @@ Prospec/
 
 ## Funcionalidades
 
-- Cadastro de leads por nicho, com etapa de andamento (mensagem enviada, ligação, respondeu).
+- Cadastro e organização de leads, com etapa de andamento (mensagem enviada, ligação, respondeu).
 - Importação e exportação de planilhas `.xlsx`.
 - Backups automáticos em `data/backups/`.
 
