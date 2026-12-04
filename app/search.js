@@ -106,4 +106,35 @@ async function scorePotential({ key, model, niche, rows }) {
   return scored;
 }
 
-module.exports = { loadConfig, saveConfig, searchPlaces, placeToRow, scorePotential, DEFAULT_AI_MODEL };
+// ---------------------------------------------------------------- cidades (IBGE, gratuito e sem chave)
+
+let municipiosCache = null;
+
+// Municípios do Brasil ordenados do mais para o menos populoso (estimativa do IBGE).
+async function loadMunicipios() {
+  if (municipiosCache) return municipiosCache;
+  const url = 'https://servicodados.ibge.gov.br/api/v3/agregados/6579/periodos/-1/variaveis/9324?localidades=N6';
+  const res = await fetch(url, { signal: AbortSignal.timeout(60000) });
+  if (!res.ok) throw new Error(`IBGE respondeu ${res.status}`);
+  const data = await res.json();
+  const series = (((data[0] || {}).resultados || [])[0] || {}).series || [];
+  const list = series.map((s) => {
+    const full = s.localidade.nome;                 // "Angra dos Reis - RJ"
+    const i = full.lastIndexOf(' - ');
+    const pop = Number(Object.values(s.serie || {})[0]);
+    return { name: full.slice(0, i), uf: full.slice(i + 3).toUpperCase(), pop: Number.isFinite(pop) ? pop : 0 };
+  }).filter((m) => m.name && m.uf.length === 2);
+  if (!list.length) throw new Error('lista de municípios vazia');
+  list.sort((a, b) => b.pop - a.pop);
+  municipiosCache = list;
+  return list;
+}
+
+// As `n` maiores cidades de um estado (uf) ou do país inteiro (uf vazio).
+async function topCities(uf, n) {
+  const all = await loadMunicipios();
+  const pool = uf ? all.filter((m) => m.uf === uf) : all;
+  return pool.slice(0, n);
+}
+
+module.exports = { loadConfig, saveConfig, searchPlaces, placeToRow, scorePotential, topCities, DEFAULT_AI_MODEL };

@@ -362,7 +362,7 @@ function newLead(row, niche, source) {
 }
 
 // Importa (ou simula, com dryRun) as linhas de uma planilha em um nicho.
-function importRows(parsed, niche, source, dryRun) {
+function importRows(parsed, niche, source, dryRun, quiet = false) {
   const idx = buildIndex(db.leads);
   const seenInFile = buildIndex([]);
   const res = { niche, source, read: parsed.leads.length, added: 0, updated: 0, unchanged: 0, dupInFile: 0, otherNiche: 0, skipped: parsed.skipped, samples: { added: [], dupInFile: [], otherNiche: [] } };
@@ -398,9 +398,11 @@ function importRows(parsed, niche, source, dryRun) {
   if (!dryRun) {
     for (const row of toAdd) db.leads.push(newLead(row, niche, source));
     if (!db.niches.includes(niche)) db.niches.push(niche);
-    const { samples, ...log } = res;
-    db.imports.unshift({ at: now(), ...log });
-    db.imports = db.imports.slice(0, 200);
+    if (!quiet) {
+      const { samples, ...log } = res;
+      db.imports.unshift({ at: now(), ...log });
+      db.imports = db.imports.slice(0, 200);
+    }
     saveDb();
   }
   return res;
@@ -426,6 +428,45 @@ function exportXlsx(niche) {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Leads');
   return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+}
+
+// ---------------------------------------------------------------- busca de leads em segundo plano
+
+const searchJobs = new Map();
+
+async function runSearchJob(job, cfg, o) {
+  try {
+    for (const t of o.targets) {
+      if (job.cancel) break;
+      job.current = t.name;
+      const query = `${o.term} em ${t.name}${t.uf ? ' ' + t.uf : ''}`;
+      let places;
+      for (let attempt = 0; ; attempt++) {
+        try { places = await searchLib.searchPlaces({ key: cfg.placesKey, query, max: o.max }); break; }
+        catch (e) { if (attempt >= 1) throw e; await new Promise((r) => setTimeout(r, 1500)); }
+      }
+      const rows = places.map((pl) => searchLib.placeToRow(pl, extractPhones)).filter((r) => r.name && !r._closed);
+      rows.forEach((r) => { r.whatsapp = pickWhatsapp(r.phones); });
+      if (o.useAi && rows.length && !job.aiError) {
+        if (!cfg.aiKey) job.aiError = 'Chave da IA não cadastrada; leads salvos sem nota de potencial.';
+        else {
+          try { job.aiScored += await searchLib.scorePotential({ key: cfg.aiKey, model: cfg.aiModel, niche: o.niche, rows }); }
+          catch (e) { job.aiError = e.message; }
+        }
+      }
+      const r = importRows({ leads: rows, skipped: 0 }, o.niche, `Google Places: ${query}`, false, true);
+      job.found += places.length; job.added += r.added; job.updated += r.updated; job.dup += r.dupInFile + r.otherNiche;
+      if (job.samples.length < 8) job.samples.push(...r.samples.added.slice(0, 8 - job.samples.length));
+      job.done++;
+    }
+  } catch (e) { job.error = e.message; }
+  job.cancelled = job.cancel;
+  job.finished = true;
+  // um único registro no histórico de importações para a busca inteira
+  db.imports.unshift({ at: now(), niche: o.niche, source: `Google Places: ${o.term} (${job.done} de ${job.total} cidades)`, read: job.found, added: job.added, updated: job.updated, unchanged: 0, dupInFile: job.dup, otherNiche: 0, skipped: 0 });
+  db.imports = db.imports.slice(0, 200);
+  saveDb();
+  setTimeout(() => searchJobs.delete(job.id), 30 * 60 * 1000).unref();
 }
 
 // ---------------------------------------------------------------- HTTP
@@ -533,26 +574,40 @@ async function handle(req, res) {
     const cfg = searchLib.loadConfig(CONFIG_FILE);
     if (!cfg.placesKey) return send(res, 400, { error: 'Cadastre a chave do Google Places primeiro.' });
     const term = String(body.term || '').trim();
+    const scope = ['city', 'state', 'country'].includes(body.scope) ? body.scope : 'city';
+    const city = String(body.city || '').trim();
+    const uf = String(body.state || '').trim().toUpperCase();
+    if (!term) return send(res, 400, { error: 'Informe o que buscar.' });
+    if (scope === 'city' && !city) return send(res, 400, { error: 'Informe a cidade.' });
+    if (scope === 'state' && !/^[A-Z]{2}$/.test(uf)) return send(res, 400, { error: 'Informe a sigla do estado (ex.: SP).' });
+    const perCity = [20, 40, 60].includes(Number(body.max)) ? Number(body.max) : 20;
+    let targets;
+    if (scope === 'city') targets = [{ name: city, uf }];
+    else {
+      const n = Math.min(Math.max(parseInt(body.cities, 10) || 10, 1), 100);
+      try { targets = await searchLib.topCities(scope === 'state' ? uf : '', n); }
+      catch (e) { return send(res, 400, { error: 'Não consegui obter a lista de cidades do IBGE: ' + e.message }); }
+      if (!targets.length) return send(res, 400, { error: 'Estado não encontrado.' });
+    }
+    const requests = targets.length * Math.ceil(perCity / 20);
+    if (body.estimateOnly) return send(res, 200, { cities: targets.length, requests, first: targets.slice(0, 5).map((x) => x.name) });
+
     // a tabela leva o nome do que foi buscado; reaproveita uma tabela existente com o mesmo nome
     const typed = term.charAt(0).toUpperCase() + term.slice(1);
     const niche = db.niches.find((n) => strip(n) === strip(typed)) || typed;
-    const city = String(body.city || '').trim();
-    const state = String(body.state || '').trim();
-    if (!term || !city) return send(res, 400, { error: 'Informe o que buscar e a cidade.' });
-    const query = `${term} em ${city}${state ? ' ' + state : ''}`;
-    const places = await searchLib.searchPlaces({ key: cfg.placesKey, query, max: body.max });
-    const rows = places.map((pl) => searchLib.placeToRow(pl, extractPhones)).filter((r) => r.name && !r._closed);
-    rows.forEach((r) => { r.whatsapp = pickWhatsapp(r.phones); });
-    let aiScored = 0, aiError = '';
-    if (body.useAi && rows.length) {
-      if (!cfg.aiKey) aiError = 'Chave da IA não cadastrada; leads salvos sem nota de potencial.';
-      else {
-        try { aiScored = await searchLib.scorePotential({ key: cfg.aiKey, model: cfg.aiModel, niche, rows }); }
-        catch (e) { aiError = e.message; }
-      }
-    }
-    const r = importRows({ leads: rows, skipped: 0 }, niche, `Google Places: ${query}`, false);
-    return send(res, 200, { ...r, found: places.length, aiScored, aiError });
+    const job = { id: uid(), niche, total: targets.length, done: 0, current: '', found: 0, added: 0, updated: 0, dup: 0, aiScored: 0, aiError: '', error: '', samples: [], finished: false, cancel: false, cancelled: false };
+    searchJobs.set(job.id, job);
+    runSearchJob(job, cfg, { term, targets, max: perCity, useAi: !!body.useAi, niche });
+    return send(res, 200, { job: job.id, total: job.total });
+  }
+  if (p === '/api/search/job' && req.method === 'GET') {
+    const job = searchJobs.get(url.searchParams.get('id'));
+    return job ? send(res, 200, job) : send(res, 404, { error: 'Busca não encontrada.' });
+  }
+  if (p === '/api/search/cancel' && req.method === 'POST') {
+    const job = searchJobs.get((await readBody(req)).id);
+    if (job) job.cancel = true;
+    return send(res, 200, { ok: true });
   }
 
   if (p === '/api/niches' && req.method === 'PATCH') {

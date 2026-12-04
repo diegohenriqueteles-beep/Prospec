@@ -803,33 +803,82 @@ $('#btnSaveKeys').addEventListener('click', async (e) => {
   } catch (err) { toast('Erro: ' + err.message); }
 });
 
+function syncScope() {
+  const s = $('#sScope').value;
+  $('#fCity').hidden = s !== 'city';
+  $('#fState').hidden = s === 'country';
+  $('#fCities').hidden = s === 'city';
+  $('#sStateLbl').textContent = s === 'state' ? 'Estado (UF)' : 'Estado (opcional)';
+}
+$('#sScope').addEventListener('change', syncScope);
+
+let searchJobId = null;
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function showSearchResult(job, useAi) {
+  const lines = [];
+  if (job.cancelled) lines.push('<p>Busca cancelada. O que já foi encontrado ficou salvo.</p>');
+  if (job.error) lines.push(`<p style="color:var(--red)">Parou por erro: ${esc(job.error)}. O que já foi encontrado ficou salvo.</p>`);
+  if (useAi) lines.push(`<p>${job.aiError ? 'IA: ' + esc(job.aiError) : `Nota de potencial dada a ${job.aiScored} lead(s).`}</p>`);
+  if (job.samples.length) lines.push(`<p>Novos: ${job.samples.map(esc).join(', ')}${job.added > job.samples.length ? '…' : ''}</p>`);
+  $('#searchResult').innerHTML = `
+    <div class="grid">
+      <div><b>${job.done}/${job.total}</b><span>cidades pesquisadas</span></div>
+      <div><b>${job.found}</b><span>encontrados no Google</span></div>
+      <div><b style="color:var(--green)">${job.added}</b><span>leads novos</span></div>
+      <div><b style="color:var(--blue)">${job.updated}</b><span>atualizados</span></div>
+      <div><b style="color:var(--red)">${job.dup}</b><span>repetidos ignorados</span></div>
+    </div>${lines.join('')}`;
+  $('#searchResult').hidden = false;
+}
+
+$('#btnCancelSearch').addEventListener('click', async (e) => {
+  e.preventDefault();
+  if (searchJobId) await api('/api/search/cancel', { method: 'POST', body: { id: searchJobId } });
+  $('#btnCancelSearch').disabled = true;
+});
+
 $('#btnRunSearch').addEventListener('click', async (e) => {
   e.preventDefault();
+  const scope = $('#sScope').value;
   const body = {
-    term: $('#sTerm').value.trim(), city: $('#sCity').value.trim(),
-    state: $('#sState').value.trim(), max: Number($('#sMax').value), useAi: $('#sAi').checked,
+    term: $('#sTerm').value.trim(), scope, city: $('#sCity').value.trim(), state: $('#sState').value.trim(),
+    cities: Number($('#sCities').value), max: Number($('#sMax').value), useAi: $('#sAi').checked,
   };
-  if (!body.term || !body.city) return toast('Preencha o que buscar e a cidade.');
+  if (!body.term) return toast('Preencha o que buscar.');
+  if (scope === 'city' && !body.city) return toast('Preencha a cidade.');
+  if (scope === 'state' && body.state.length !== 2) return toast('Preencha a sigla do estado (ex.: SP).');
   const btn = $('#btnRunSearch');
   btn.disabled = true;
-  btn.textContent = 'Buscando…';
+  btn.textContent = 'Preparando…';
   try {
-    const r = await api('/api/search', { method: 'POST', body });
-    state.niche = r.niche;
-    await loadState();
-    $('#searchResult').innerHTML = `
-      <div class="grid">
-        <div><b>${r.found}</b><span>encontrados no Google</span></div>
-        <div><b style="color:var(--green)">${r.added}</b><span>leads novos</span></div>
-        <div><b style="color:var(--blue)">${r.updated}</b><span>atualizados</span></div>
-        <div><b style="color:var(--red)">${r.dupInFile + r.otherNiche}</b><span>repetidos ignorados</span></div>
-      </div>
-      ${body.useAi ? `<p>${r.aiError ? 'IA: ' + esc(r.aiError) : `Nota de potencial dada a ${r.aiScored} lead(s).`}</p>` : ''}
-      ${r.samples.added.length ? `<p>Novos: ${r.samples.added.map(esc).join(', ')}${r.added > r.samples.added.length ? '…' : ''}</p>` : ''}`;
-    $('#searchResult').hidden = false;
+    if (scope !== 'city') {
+      const est = await api('/api/search', { method: 'POST', body: { ...body, estimateOnly: true } });
+      const where = scope === 'state' ? `de ${body.state.toUpperCase()}` : 'do Brasil';
+      const ok = confirm(`Vai pesquisar as ${est.cities} maiores cidades ${where} (${est.first.join(', ')}…).\n\nSerão até ${est.requests} consultas ao Google Places, que consomem a cota da sua chave. Continuar?`);
+      if (!ok) return;
+    }
+    const { job: id, total } = await api('/api/search', { method: 'POST', body });
+    searchJobId = id;
+    $('#btnCancelSearch').hidden = false;
+    $('#btnCancelSearch').disabled = false;
+    $('#searchResult').hidden = true;
+    for (;;) {
+      const job = await api('/api/search/job?id=' + id);
+      btn.textContent = `Buscando… ${job.done}/${total} cidades · ${job.added} novos`;
+      if (job.finished) {
+        state.niche = job.niche;
+        await loadState();
+        showSearchResult(job, body.useAi);
+        break;
+      }
+      await wait(1500);
+    }
   } catch (err) {
     toast('Erro na busca: ' + err.message);
   } finally {
+    searchJobId = null;
+    $('#btnCancelSearch').hidden = true;
     btn.disabled = false;
     btn.textContent = 'Buscar e adicionar ao CRM';
   }

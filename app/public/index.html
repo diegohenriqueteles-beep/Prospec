@@ -227,13 +227,24 @@
         <datalist id="searchNicheList"></datalist>
         <small>Esse também é o nome da tabela. Se já existir uma tabela com esse nome, os leads novos entram nela.</small>
       </label>
-      <label class="field">Cidade
+      <label class="field">Onde buscar
+        <select id="sScope">
+          <option value="city">Uma cidade</option>
+          <option value="state">Um estado inteiro</option>
+          <option value="country">O Brasil inteiro</option>
+        </select>
+      </label>
+      <label class="field" id="fCity">Cidade
         <input id="sCity" placeholder="Cidade">
       </label>
-      <label class="field">Estado (opcional)
+      <label class="field" id="fState"><span id="sStateLbl">Estado (opcional)</span>
         <input id="sState" maxlength="2" placeholder="UF">
       </label>
-      <label class="field">Quantidade máxima
+      <label class="field" id="fCities" hidden>Quantas cidades (as maiores primeiro)
+        <select id="sCities"><option value="5">5</option><option value="10" selected>10</option><option value="20">20</option><option value="50">50</option><option value="100">100</option></select>
+        <small>Cada cidade gera de 1 a 3 consultas ao Google Places. Antes de começar, o app mostra o total e pede confirmação.</small>
+      </label>
+      <label class="field">Resultados por cidade
         <select id="sMax"><option value="20">20</option><option value="40">40</option><option value="60">60</option></select>
       </label>
       <label class="field"><span><input type="checkbox" id="sAi"> Dar nota de potencial (1 a 5) com IA</span>
@@ -241,6 +252,7 @@
       </label>
       <div id="searchResult" class="preview" hidden></div>
       <div class="modal-actions">
+        <button class="btn ghost" id="btnCancelSearch" hidden>Cancelar busca</button>
         <button class="btn primary" id="btnRunSearch">Buscar e adicionar ao CRM</button>
       </div>
       <details class="history" id="keysBox">

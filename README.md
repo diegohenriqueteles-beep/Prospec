@@ -29,7 +29,9 @@ O botão **Buscar leads** pesquisa empresas no Google Maps (Google Places API) e
 
 1. Crie uma chave de API do Google Cloud com a **Places API (New)** ativada.
 2. Em **Buscar leads > Chaves de API**, cole a chave e salve.
-3. Informe o que buscar e a cidade. O texto buscado vira o nome da tabela. Cada busca traz até 60 resultados e consome a cota da sua chave.
+3. Informe o que buscar e escolha **onde**: uma cidade, um estado inteiro ou o Brasil inteiro. O texto buscado vira o nome da tabela.
+   - O Google devolve no máximo 60 resultados por consulta. Por isso, em estado ou país o app pesquisa **cidade por cidade**, das maiores para as menores (lista e população do IBGE, gratuita e sem chave). Você escolhe quantas cidades (5 a 100) e quantos resultados por cidade (20 a 60).
+   - Antes de começar, o app mostra o total de consultas ao Google Places e pede confirmação, porque cada consulta consome a cota da sua chave. A busca roda em segundo plano na tela, mostra o andamento e pode ser cancelada. O que já foi encontrado fica salvo.
 4. Opcional: cadastre uma chave da Anthropic para dar nota de potencial (1 a 5) aos leads. A IA usa só os dados do Google e não busca informações novas.
 
 As chaves ficam em `data/config.json`, só no seu computador, fora do Git. O Google não informa o Instagram, então esse campo fica vazio.
