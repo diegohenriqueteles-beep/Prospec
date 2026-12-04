@@ -789,6 +789,7 @@ async function loadSearchConfig() {
 $('#btnSearch').addEventListener('click', async () => {
   $('#searchNicheList').innerHTML = state.niches.map((n) => `<option value="${esc(n)}">`).join('');
   $('#searchResult').hidden = true;
+  syncScope();
   dlgSearch.showModal();
   try { await loadSearchConfig(); } catch (e) { toast('Erro: ' + e.message); }
 });
@@ -803,13 +804,35 @@ $('#btnSaveKeys').addEventListener('click', async (e) => {
   } catch (err) { toast('Erro: ' + err.message); }
 });
 
+const cityCache = {};
+
 function syncScope() {
   const s = $('#sScope').value;
-  $('#fCity').hidden = s !== 'city';
   $('#fState').hidden = s === 'country';
+  $('#fCity').hidden = s !== 'city';
   $('#fCities').hidden = s === 'city';
-  $('#sStateLbl').textContent = s === 'state' ? 'Estado (UF)' : 'Estado (opcional)';
 }
+
+// ao escolher o estado, carrega só as cidades dele (IBGE) na lista do campo Cidade
+async function loadCities() {
+  const uf = $('#sState').value;
+  const input = $('#sCity');
+  input.value = '';
+  $('#cityList').innerHTML = '';
+  if (!uf) { input.disabled = true; input.placeholder = 'Escolha o estado primeiro'; return; }
+  input.disabled = false;
+  input.placeholder = 'Carregando cidades…';
+  try {
+    if (!cityCache[uf]) cityCache[uf] = (await api('/api/cities?uf=' + uf)).cities;
+    if ($('#sState').value !== uf) return; // trocou de estado enquanto carregava
+    $('#cityList').innerHTML = cityCache[uf].map((n) => `<option value="${esc(n)}">`).join('');
+    input.placeholder = `Digite ou escolha (${cityCache[uf].length} cidades)`;
+  } catch (e) {
+    input.placeholder = 'Digite a cidade (lista indisponível)';
+    toast(e.message);
+  }
+}
+$('#sState').addEventListener('change', loadCities);
 $('#sScope').addEventListener('change', syncScope);
 
 let searchJobId = null;
@@ -846,8 +869,8 @@ $('#btnRunSearch').addEventListener('click', async (e) => {
     cities: Number($('#sCities').value), max: Number($('#sMax').value), useAi: $('#sAi').checked,
   };
   if (!body.term) return toast('Preencha o que buscar.');
+  if (scope !== 'country' && body.state.length !== 2) return toast('Escolha o estado.');
   if (scope === 'city' && !body.city) return toast('Preencha a cidade.');
-  if (scope === 'state' && body.state.length !== 2) return toast('Preencha a sigla do estado (ex.: SP).');
   const btn = $('#btnRunSearch');
   btn.disabled = true;
   btn.textContent = 'Preparando…';

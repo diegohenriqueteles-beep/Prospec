@@ -137,4 +137,10 @@ async function topCities(uf, n) {
   return pool.slice(0, n);
 }
 
-module.exports = { loadConfig, saveConfig, searchPlaces, placeToRow, scorePotential, topCities, DEFAULT_AI_MODEL };
+// Nomes de todas as cidades de um estado, em ordem alfabética.
+async function citiesOf(uf) {
+  const all = await loadMunicipios();
+  return all.filter((m) => m.uf === uf).map((m) => m.name).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+}
+
+module.exports = { loadConfig, saveConfig, searchPlaces, placeToRow, scorePotential, topCities, citiesOf, DEFAULT_AI_MODEL };

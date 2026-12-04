@@ -330,3 +330,5 @@ button.lead-name:hover { color: var(--brand); text-decoration: underline; }
 .field[hidden], .btn[hidden] { display: none; }
 #sScope { padding: 8px 10px; border: 1px solid #d5d8e3; border-radius: 8px; font: inherit; background: #fff; }
 #sCities, #sMax { padding: 8px 10px; border: 1px solid #d5d8e3; border-radius: 8px; font: inherit; background: #fff; }
+#sState, #sCity { padding: 8px 10px; border: 1px solid #d5d8e3; border-radius: 8px; font: inherit; background: #fff; }
+#sCity:disabled { background: #f1f2f6; cursor: not-allowed; }

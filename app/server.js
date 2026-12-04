@@ -600,6 +600,12 @@ async function handle(req, res) {
     runSearchJob(job, cfg, { term, targets, max: perCity, useAi: !!body.useAi, niche });
     return send(res, 200, { job: job.id, total: job.total });
   }
+  if (p === '/api/cities' && req.method === 'GET') {
+    const uf = String(url.searchParams.get('uf') || '').toUpperCase();
+    if (!/^[A-Z]{2}$/.test(uf)) return send(res, 400, { error: 'Estado inválido.' });
+    try { return send(res, 200, { cities: await searchLib.citiesOf(uf) }); }
+    catch (e) { return send(res, 502, { error: 'Não consegui obter as cidades do IBGE: ' + e.message }); }
+  }
   if (p === '/api/search/job' && req.method === 'GET') {
     const job = searchJobs.get(url.searchParams.get('id'));
     return job ? send(res, 200, job) : send(res, 404, { error: 'Busca não encontrada.' });
