@@ -397,7 +397,7 @@ function importRows(parsed, niche, source, dryRun, quiet = false) {
 
   if (!dryRun) {
     for (const row of toAdd) db.leads.push(newLead(row, niche, source));
-    if (!db.niches.includes(niche)) db.niches.push(niche);
+    if (!db.niches.includes(niche) && toAdd.length) db.niches.push(niche); // não cria tabela vazia
     if (!quiet) {
       const { samples, ...log } = res;
       db.imports.unshift({ at: now(), ...log });
@@ -433,6 +433,42 @@ function exportXlsx(niche) {
 // ---------------------------------------------------------------- busca de leads em segundo plano
 
 const searchJobs = new Map();
+
+function nicheFor(term) {
+  const typed = term.charAt(0).toUpperCase() + term.slice(1);
+  return db.niches.find((n) => strip(n) === strip(typed)) || typed;
+}
+
+function newJob(niche, total, source) {
+  return { id: uid(), source, niche, total, done: 0, current: '', found: 0, added: 0, updated: 0, dup: 0, aiScored: 0, aiError: '', error: '', samples: [], finished: false, cancel: false, cancelled: false };
+}
+
+// busca no OpenStreetMap: uma consulta só para a área inteira (cidade, estado ou Brasil)
+async function runOsmJob(job, cfg, o) {
+  try {
+    job.current = 'OpenStreetMap';
+    const els = await searchLib.searchOsm(o);
+    const rows = els.map((el) => searchLib.osmToRow(el, o, extractPhones)).filter(Boolean);
+    rows.forEach((r) => { r.whatsapp = pickWhatsapp(r.phones); });
+    if (o.useAi && rows.length) {
+      if (!cfg.aiKey) job.aiError = 'Chave da IA não cadastrada; leads salvos sem nota de potencial.';
+      else {
+        try {
+          for (let i = 0; i < rows.length; i += 60) job.aiScored += await searchLib.scorePotential({ key: cfg.aiKey, model: cfg.aiModel, niche: o.niche, rows: rows.slice(i, i + 60) });
+        } catch (e) { job.aiError = e.message; }
+      }
+    }
+    const r = importRows({ leads: rows, skipped: 0 }, o.niche, `OpenStreetMap: ${o.term}`, false, true);
+    job.found = els.length; job.added = r.added; job.updated = r.updated; job.dup = r.dupInFile + r.otherNiche;
+    job.samples = r.samples.added.slice(0, 8);
+    job.done = 1;
+  } catch (e) { job.error = e.message; }
+  job.finished = true;
+  db.imports.unshift({ at: now(), niche: o.niche, source: `OpenStreetMap: ${o.term}`, read: job.found, added: job.added, updated: job.updated, unchanged: 0, dupInFile: job.dup, otherNiche: 0, skipped: 0 });
+  db.imports = db.imports.slice(0, 200);
+  saveDb();
+  setTimeout(() => searchJobs.delete(job.id), 30 * 60 * 1000).unref();
+}
 
 async function runSearchJob(job, cfg, o) {
   try {
@@ -572,7 +608,8 @@ async function handle(req, res) {
   if (p === '/api/search' && req.method === 'POST') {
     const body = await readBody(req);
     const cfg = searchLib.loadConfig(CONFIG_FILE);
-    if (!cfg.placesKey) return send(res, 400, { error: 'Cadastre a chave do Google Places primeiro.' });
+    const source = body.source === 'osm' ? 'osm' : 'google';
+    if (source === 'google' && !cfg.placesKey) return send(res, 400, { error: 'Cadastre a chave do Google Places primeiro.' });
     const term = String(body.term || '').trim();
     const scope = ['city', 'state', 'country'].includes(body.scope) ? body.scope : 'city';
     const city = String(body.city || '').trim();
@@ -580,6 +617,15 @@ async function handle(req, res) {
     if (!term) return send(res, 400, { error: 'Informe o que buscar.' });
     if (scope === 'city' && !city) return send(res, 400, { error: 'Informe a cidade.' });
     if (scope === 'state' && !/^[A-Z]{2}$/.test(uf)) return send(res, 400, { error: 'Informe a sigla do estado (ex.: SP).' });
+    if (source === 'osm') {
+      if (scope === 'city' && !/^[A-Z]{2}$/.test(uf)) return send(res, 400, { error: 'Escolha o estado da cidade.' });
+      const osmMax = [100, 500, 1000, 3000].includes(Number(body.max)) ? Number(body.max) : 500;
+      const niche = nicheFor(term);
+      const job = newJob(niche, 1, 'osm');
+      searchJobs.set(job.id, job);
+      runOsmJob(job, cfg, { term, scope, city, uf, max: osmMax, requirePhone: !!body.requirePhone, useAi: !!body.useAi, niche });
+      return send(res, 200, { job: job.id, total: 1 });
+    }
     const perCity = [20, 40, 60].includes(Number(body.max)) ? Number(body.max) : 20;
     let targets;
     if (scope === 'city') targets = [{ name: city, uf }];
@@ -595,7 +641,7 @@ async function handle(req, res) {
     // a tabela leva o nome do que foi buscado; reaproveita uma tabela existente com o mesmo nome
     const typed = term.charAt(0).toUpperCase() + term.slice(1);
     const niche = db.niches.find((n) => strip(n) === strip(typed)) || typed;
-    const job = { id: uid(), niche, total: targets.length, done: 0, current: '', found: 0, added: 0, updated: 0, dup: 0, aiScored: 0, aiError: '', error: '', samples: [], finished: false, cancel: false, cancelled: false };
+    const job = newJob(niche, targets.length, 'google');
     searchJobs.set(job.id, job);
     runSearchJob(job, cfg, { term, targets, max: perCity, useAi: !!body.useAi, niche });
     return send(res, 200, { job: job.id, total: job.total });

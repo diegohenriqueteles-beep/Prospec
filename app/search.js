@@ -143,4 +143,158 @@ async function citiesOf(uf) {
   return all.filter((m) => m.uf === uf).map((m) => m.name).sort((a, b) => a.localeCompare(b, 'pt-BR'));
 }
 
-module.exports = { loadConfig, saveConfig, searchPlaces, placeToRow, scorePotential, topCities, citiesOf, DEFAULT_AI_MODEL };
+// ---------------------------------------------------------------- OpenStreetMap (grátis, sem chave)
+// Dados © colaboradores do OpenStreetMap (licença ODbL). Cobertura irregular: muitas empresas não têm telefone.
+
+const OSM_UA = { 'User-Agent': 'GerenciadorDeLeads/1.0 (uso pessoal)' };
+const OVERPASS_HOSTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+const BRAZIL_RELATION = 59470;
+
+const UF_NAMES = {
+  AC: 'Acre', AL: 'Alagoas', AP: 'Amapá', AM: 'Amazonas', BA: 'Bahia', CE: 'Ceará', DF: 'Distrito Federal', ES: 'Espírito Santo',
+  GO: 'Goiás', MA: 'Maranhão', MT: 'Mato Grosso', MS: 'Mato Grosso do Sul', MG: 'Minas Gerais', PA: 'Pará', PB: 'Paraíba',
+  PR: 'Paraná', PE: 'Pernambuco', PI: 'Piauí', RJ: 'Rio de Janeiro', RN: 'Rio Grande do Norte', RS: 'Rio Grande do Sul',
+  RO: 'Rondônia', RR: 'Roraima', SC: 'Santa Catarina', SP: 'São Paulo', SE: 'Sergipe', TO: 'Tocantins',
+};
+
+const plain = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+// Tipos de negócio comuns -> etiquetas do OpenStreetMap. Termo fora desta lista é procurado pelo nome.
+const OSM_TYPES = [
+  [/barbea|barbeir/, ['shop=hairdresser']],
+  [/salao|cabeleirei|cabelo/, ['shop=hairdresser', 'shop=beauty']],
+  [/manicure|unha|estetic|beleza|depila/, ['shop=beauty']],
+  [/tatuag|tattoo|piercing/, ['shop=tattoo']],
+  [/academia|musculacao|crossfit|pilates|fitness/, ['leisure=fitness_centre', 'leisure=sports_centre']],
+  [/restaurante/, ['amenity=restaurant']],
+  [/lanchonete|hamburguer|fast food/, ['amenity=fast_food']],
+  [/pizzaria/, ['amenity=restaurant']],
+  [/padaria|confeitaria|doceria/, ['shop=bakery', 'shop=pastry']],
+  [/^cafe|cafeteria/, ['amenity=cafe']],
+  [/^bar$|^bares$|boteco|^pub$/, ['amenity=bar', 'amenity=pub']],
+  [/farmacia|drogaria/, ['amenity=pharmacy']],
+  [/dentista|odontolog/, ['amenity=dentist', 'healthcare=dentist']],
+  [/clinica|medico|consultorio/, ['amenity=clinic', 'amenity=doctors', 'healthcare=doctor']],
+  [/veterinari/, ['amenity=veterinary']],
+  [/pet ?shop|petshop|racao|banho e tosa/, ['shop=pet']],
+  [/oficina|mecanica/, ['shop=car_repair']],
+  [/auto ?pecas/, ['shop=car_parts']],
+  [/concessionaria|veiculos|seminovos/, ['shop=car']],
+  [/lava ?jato|lavagem/, ['amenity=car_wash']],
+  [/^moveis?$|loja de moveis|moveis planejados|planejados/, ['shop=furniture', 'craft=carpenter']],
+  [/marcenaria|carpintaria|marceneiro/, ['craft=carpenter']],
+  [/decoracao|cortina|tapecaria/, ['shop=interior_decoration', 'shop=curtain']],
+  [/roupa|boutique|moda|vestuario/, ['shop=clothes']],
+  [/calcado|sapato|sapataria/, ['shop=shoes']],
+  [/otica/, ['shop=optician']],
+  [/joalheria|joias|relojoaria/, ['shop=jewelry']],
+  [/floricultura|flores/, ['shop=florist']],
+  [/material de construcao|construcao|ferragem/, ['shop=doityourself', 'shop=hardware']],
+  [/supermercado/, ['shop=supermarket']],
+  [/mercearia|conveniencia/, ['shop=convenience']],
+  [/papelaria/, ['shop=stationery']],
+  [/livraria/, ['shop=books']],
+  [/celular|eletronic|informatica|assistencia tecnica/, ['shop=mobile_phone', 'shop=electronics', 'shop=computer']],
+  [/imobiliaria|corretor de imoveis/, ['office=estate_agent']],
+  [/advogad|advocacia/, ['office=lawyer']],
+  [/contabil|contador/, ['office=accountant']],
+  [/escola|curso|idiomas/, ['amenity=school', 'amenity=language_school']],
+  [/hotel|pousada|hostel/, ['tourism=hotel', 'tourism=guest_house', 'tourism=hostel']],
+  [/fotograf/, ['shop=photo', 'craft=photographer']],
+  [/grafica|copiadora/, ['shop=copyshop', 'craft=printer']],
+  [/lavanderia/, ['shop=laundry']],
+];
+const NAME_KEYS = ['shop', 'amenity', 'craft', 'office', 'leisure', 'healthcare', 'tourism'];
+
+const accentRe = (term) => term.replace(/[^\p{L}\p{N} ]/gu, '')
+  .replace(/[aáàâãä]/gi, '[aáàâãäAÁÀÂÃÄ]').replace(/[eéèêë]/gi, '[eéèêëEÉÈÊË]').replace(/[iíìîï]/gi, '[iíìîïIÍÌÎÏ]')
+  .replace(/[oóòôõö]/gi, '[oóòôõöOÓÒÔÕÖ]').replace(/[uúùûü]/gi, '[uúùûüUÚÙÛÜ]').replace(/[cç]/gi, '[cçCÇ]');
+
+function osmFilters(term) {
+  const t = plain(term);
+  const hit = OSM_TYPES.find(([re]) => re.test(t));
+  if (hit) return hit[1].map((kv) => { const [k, v] = kv.split('='); return `["${k}"="${v}"]`; });
+  const re = accentRe(term.trim());
+  return [`["name"~"${re}",i]`];
+}
+
+async function osmFetchJson(url, opts) {
+  const res = await fetch(url, { ...opts, headers: { ...OSM_UA, ...(opts && opts.headers) }, signal: AbortSignal.timeout(100000) });
+  const text = await res.text();
+  if (!res.ok || text.trimStart().startsWith('<')) throw new Error(`HTTP ${res.status}`);
+  return JSON.parse(text);
+}
+
+// Descobre a área (relação do OpenStreetMap) do estado ou da cidade escolhida.
+async function osmArea({ scope, city, uf }) {
+  if (scope === 'country') return { area: 3600000000 + BRAZIL_RELATION };
+  const q = new URLSearchParams({ format: 'json', limit: '1', country: 'Brasil', state: UF_NAMES[uf] || uf });
+  if (scope === 'city') q.set('city', city);
+  let data;
+  try { data = await osmFetchJson('https://nominatim.openstreetmap.org/search?' + q); }
+  catch (e) { throw new Error('OpenStreetMap (busca do local): ' + e.message); }
+  const hit = data[0];
+  if (!hit) throw new Error(`Não encontrei "${scope === 'city' ? city + ', ' : ''}${UF_NAMES[uf] || uf}" no OpenStreetMap.`);
+  if (hit.osm_type === 'relation') return { area: 3600000000 + Number(hit.osm_id) };
+  const [s, n, w, e] = hit.boundingbox.map(Number);
+  return { bbox: `${s},${w},${n},${e}` };
+}
+
+async function overpass(query) {
+  const errors = [];
+  for (let round = 0; round < 2; round++) {
+    for (const host of OVERPASS_HOSTS) {
+      try { return await osmFetchJson(host, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(query) }); }
+      catch (e) { errors.push(e.message); }
+    }
+    if (round === 0) await new Promise((r) => setTimeout(r, 12000)); // servidor público ocupado: espera e tenta de novo
+  }
+  throw new Error('Os servidores do OpenStreetMap estão ocupados (' + [...new Set(errors)].join('; ') + '). Tente de novo em alguns minutos ou escolha uma área menor.');
+}
+
+// Devolve até `max` elementos do OpenStreetMap que combinam com o termo na área escolhida.
+async function searchOsm({ term, scope, city, uf, max, requirePhone }) {
+  const where = await osmArea({ scope, city, uf });
+  const phoneKey = requirePhone ? '[~"^(phone|contact:phone|contact:mobile|contact:whatsapp)$"~"."]' : '';
+  const scopeSel = where.area ? `(area.a)` : `(${where.bbox})`;
+  const lines = osmFilters(term).map((f) => `  nwr${scopeSel}${f}["name"]${phoneKey};`).join('\n');
+  const q = `[out:json][timeout:120];\n${where.area ? `area(${where.area})->.a;\n` : ''}(\n${lines}\n);\nout center tags ${Math.min(Math.max(Number(max) || 500, 1), 5000)};`;
+  const data = await overpass(q);
+  const els = data.elements || [];
+  const isBusiness = (e) => NAME_KEYS.some((k) => e.tags && e.tags[k]);
+  return osmFilters(term).length === 1 && osmFilters(term)[0].startsWith('["name"') ? els.filter(isBusiness) : els;
+}
+
+function formatBR(raw) {
+  let d = String(raw).replace(/\D/g, '');
+  if (d.startsWith('55') && d.length >= 12) d = d.slice(2);
+  if (d.startsWith('0')) d = d.slice(1);
+  if (d.length !== 10 && d.length !== 11) return '';
+  return `(${d.slice(0, 2)}) ${d.slice(2, d.length - 4)}-${d.slice(-4)}`;
+}
+
+function osmToRow(el, ctx, extract) {
+  const t = el.tags || {};
+  const name = (t.name || '').trim();
+  if (!name) return null;
+  const rawPhone = [t.phone, t['contact:phone'], t['contact:mobile'], t['contact:whatsapp']].filter(Boolean).join(';');
+  const phoneRaw = [...new Set(rawPhone.split(/[;,/]/).map(formatBR).filter(Boolean))].join(' / ');
+  const { phones, waLink } = extract(phoneRaw);
+  let ig = (t['contact:instagram'] || t.instagram || '').trim();
+  if (ig && !/^https?:/i.test(ig)) ig = 'https://www.instagram.com/' + ig.replace(/^@/, '').replace(/^.*instagram\.com\//i, '');
+  const site = (t.website || t['contact:website'] || t.url || '').trim();
+  const street = [t['addr:street'], t['addr:housenumber']].filter(Boolean).join(', ');
+  const address = [street, t['addr:suburb']].filter(Boolean).join(' - ');
+  const st = String(t['addr:state'] || '').trim();
+  return {
+    name,
+    city: t['addr:city'] || (ctx.scope === 'city' ? ctx.city : ''),
+    state: /^[A-Za-z]{2}$/.test(st) ? st.toUpperCase() : (ctx.uf || ''),
+    phoneRaw, phones, waLink,
+    instagram: ig, maps: `https://www.openstreetmap.org/${el.type}/${el.id}`, placeId: `osm:${el.type}${el.id}`,
+    address, site, reviews: null, rating: null, potential: null,
+    prospectDate: new Date().toISOString().slice(0, 10), _neg: null,
+  };
+}
+
+module.exports = { loadConfig, saveConfig, searchPlaces, placeToRow, scorePotential, topCities, citiesOf, searchOsm, osmToRow, DEFAULT_AI_MODEL };

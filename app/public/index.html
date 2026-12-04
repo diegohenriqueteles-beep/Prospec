@@ -227,6 +227,13 @@
         <datalist id="searchNicheList"></datalist>
         <small>Esse também é o nome da tabela. Se já existir uma tabela com esse nome, os leads novos entram nela.</small>
       </label>
+      <label class="field">Fonte dos dados
+        <select id="sSource">
+          <option value="osm">OpenStreetMap (grátis, sem chave)</option>
+          <option value="google">Google Places (chave paga, dados mais completos)</option>
+        </select>
+        <small id="osmNote">Dados abertos do OpenStreetMap (© colaboradores). A cobertura varia: muitas empresas não têm telefone cadastrado. Em estados grandes a busca pode levar alguns minutos.</small>
+      </label>
       <label class="field">Onde buscar
         <select id="sScope">
           <option value="city">Uma cidade</option>
@@ -249,8 +256,14 @@
         <select id="sCities"><option value="5">5</option><option value="10" selected>10</option><option value="20">20</option><option value="50">50</option><option value="100">100</option></select>
         <small>Cada cidade gera de 1 a 3 consultas ao Google Places. Antes de começar, o app mostra o total e pede confirmação.</small>
       </label>
-      <label class="field">Resultados por cidade
+      <label class="field" id="fMax">Resultados por cidade
         <select id="sMax"><option value="20">20</option><option value="40">40</option><option value="60">60</option></select>
+      </label>
+      <label class="field" id="fMaxOsm">Máximo de resultados
+        <select id="sMaxOsm"><option value="100">100</option><option value="500" selected>500</option><option value="1000">1000</option><option value="3000">3000</option></select>
+      </label>
+      <label class="field" id="fOnlyPhone"><span><input type="checkbox" id="sOnlyPhone" checked> Só empresas com telefone</span>
+        <small>Recomendado: no OpenStreetMap a maioria dos cadastros não tem telefone.</small>
       </label>
       <label class="field"><span><input type="checkbox" id="sAi"> Dar nota de potencial (1 a 5) com IA</span>
         <small>Opcional. Precisa da chave da IA e gera um pequeno custo extra.</small>

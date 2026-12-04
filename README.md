@@ -25,7 +25,17 @@ Só o campo **Nome** é obrigatório. Leads repetidos (mesmo telefone, link do M
 
 ## Buscar leads (opcional)
 
-O botão **Buscar leads** pesquisa empresas no Google Maps (Google Places API) e grava os resultados no CRM, ignorando repetidos. Sem chave cadastrada, o app continua funcionando como organizador.
+O botão **Buscar leads** pesquisa empresas e grava os resultados no CRM, ignorando repetidos. Você escolhe a **fonte dos dados** e **onde buscar**: uma cidade (estado primeiro, depois a cidade, com lista filtrável), um estado inteiro (só o estado) ou o Brasil inteiro (sem estado nem cidade). O texto buscado vira o nome da tabela.
+
+### Fonte 1: OpenStreetMap (grátis, sem chave)
+
+- Não precisa de cadastro nem de cartão. Uma consulta cobre a área inteira (cidade, estado ou Brasil), com no máximo 100, 500, 1000 ou 3000 resultados.
+- Entende tipos comuns de negócio (barbearia, academia, tatuagem, restaurante, oficina, móveis e outros). Qualquer outro termo é procurado no nome da empresa.
+- Traz nome, endereço, telefone, site e Instagram **quando alguém cadastrou isso no mapa**. A cobertura varia muito, e muitos cadastros não têm telefone. Por isso a opção "Só empresas com telefone" vem marcada.
+- Usa servidores públicos e gratuitos, que às vezes ficam ocupados. Se der erro, tente de novo em alguns minutos. Buscas por estado ou país podem levar vários minutos.
+- Dados © colaboradores do OpenStreetMap, licença ODbL.
+
+### Fonte 2: Google Places (chave paga, dados mais completos)
 
 1. Crie uma chave de API do Google Cloud com a **Places API (New)** ativada.
 2. Em **Buscar leads > Chaves de API**, cole a chave e salve.

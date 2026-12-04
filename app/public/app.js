@@ -782,7 +782,8 @@ async function loadSearchConfig() {
   const c = await api('/api/search/config');
   $('#kModel').value = c.aiModel;
   $('#keysSummary').textContent = `Chaves de API · Google: ${c.hasPlacesKey ? 'cadastrada' : 'faltando'} · IA: ${c.hasAiKey ? 'cadastrada' : 'não usada'}`;
-  $('#keysBox').open = !c.hasPlacesKey;
+  hasPlacesKey = c.hasPlacesKey;
+  syncScope();
   return c;
 }
 
@@ -851,12 +852,22 @@ $('#sCity').addEventListener('keydown', (e) => {
 });
 document.addEventListener('click', (e) => { if (!e.target.closest('#cityCombo')) closeCityList(); });
 
+const setShown = (el, on) => { el.hidden = !on; el.style.display = on ? '' : 'none'; };
+let hasPlacesKey = false;
+
 function syncScope() {
   const s = $('#sScope').value;
-  $('#fState').hidden = s === 'country';
-  $('#fCity').hidden = s !== 'city';
-  $('#fCities').hidden = s === 'city';
+  const osm = $('#sSource').value === 'osm';
+  setShown($('#fState'), s !== 'country');            // Brasil inteiro: sem estado
+  setShown($('#fCity'), s === 'city');                // estado inteiro: sem cidade
+  setShown($('#fCities'), !osm && s !== 'city');
+  setShown($('#fMax'), !osm);
+  setShown($('#fMaxOsm'), osm);
+  setShown($('#fOnlyPhone'), osm);
+  setShown($('#osmNote'), osm);
+  $('#keysBox').open = !osm && !hasPlacesKey;
 }
+$('#sSource').addEventListener('change', syncScope);
 
 // ao escolher o estado, carrega só as cidades dele (IBGE) na lista do campo Cidade
 async function loadCities() {
@@ -892,8 +903,8 @@ function showSearchResult(job, useAi) {
   if (job.samples.length) lines.push(`<p>Novos: ${job.samples.map(esc).join(', ')}${job.added > job.samples.length ? '…' : ''}</p>`);
   $('#searchResult').innerHTML = `
     <div class="grid">
-      <div><b>${job.done}/${job.total}</b><span>cidades pesquisadas</span></div>
-      <div><b>${job.found}</b><span>encontrados no Google</span></div>
+      ${job.source === 'osm' ? '' : `<div><b>${job.done}/${job.total}</b><span>cidades pesquisadas</span></div>`}
+      <div><b>${job.found}</b><span>encontrados ${job.source === 'osm' ? 'no OpenStreetMap' : 'no Google'}</span></div>
       <div><b style="color:var(--green)">${job.added}</b><span>leads novos</span></div>
       <div><b style="color:var(--blue)">${job.updated}</b><span>atualizados</span></div>
       <div><b style="color:var(--red)">${job.dup}</b><span>repetidos ignorados</span></div>
@@ -912,8 +923,10 @@ $('#btnRunSearch').addEventListener('click', async (e) => {
   const scope = $('#sScope').value;
   const body = {
     term: $('#sTerm').value.trim(), scope, city: $('#sCity').value.trim(), state: $('#sState').value.trim(),
-    cities: Number($('#sCities').value), max: Number($('#sMax').value), useAi: $('#sAi').checked,
+    cities: Number($('#sCities').value), useAi: $('#sAi').checked, source: $('#sSource').value,
+    requirePhone: $('#sOnlyPhone').checked,
   };
+  body.max = Number(body.source === 'osm' ? $('#sMaxOsm').value : $('#sMax').value);
   if (!body.term) return toast('Preencha o que buscar.');
   if (scope !== 'country' && body.state.length !== 2) return toast('Escolha o estado.');
   if (scope === 'city' && !body.city) return toast('Preencha a cidade.');
@@ -921,7 +934,7 @@ $('#btnRunSearch').addEventListener('click', async (e) => {
   btn.disabled = true;
   btn.textContent = 'Preparando…';
   try {
-    if (scope !== 'city') {
+    if (body.source === 'google' && scope !== 'city') {
       const est = await api('/api/search', { method: 'POST', body: { ...body, estimateOnly: true } });
       const where = scope === 'state' ? `de ${body.state.toUpperCase()}` : 'do Brasil';
       const ok = confirm(`Vai pesquisar as ${est.cities} maiores cidades ${where} (${est.first.join(', ')}…).\n\nSerão até ${est.requests} consultas ao Google Places, que consomem a cota da sua chave. Continuar?`);
@@ -934,7 +947,7 @@ $('#btnRunSearch').addEventListener('click', async (e) => {
     $('#searchResult').hidden = true;
     for (;;) {
       const job = await api('/api/search/job?id=' + id);
-      btn.textContent = `Buscando… ${job.done}/${total} cidades · ${job.added} novos`;
+      btn.textContent = job.source === 'osm' ? 'Consultando o OpenStreetMap… pode levar alguns minutos' : `Buscando… ${job.done}/${total} cidades · ${job.added} novos`;
       if (job.finished) {
         state.niche = job.niche;
         await loadState();
@@ -952,6 +965,8 @@ $('#btnRunSearch').addEventListener('click', async (e) => {
     btn.textContent = 'Buscar e adicionar ao CRM';
   }
 });
+
+syncScope();
 
 // ---------------------------------------------------------------- inicialização
 
