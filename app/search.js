@@ -222,7 +222,10 @@ async function osmFetchJson(url, opts) {
   const res = await fetch(url, { ...opts, headers: { ...OSM_UA, ...(opts && opts.headers) }, signal: AbortSignal.timeout(100000) });
   const text = await res.text();
   if (!res.ok || text.trimStart().startsWith('<')) throw new Error(`HTTP ${res.status}`);
-  return JSON.parse(text);
+  const json = JSON.parse(text);
+  // o Overpass responde 200 com lista vazia e um "remark" quando a consulta estoura tempo ou memória
+  if (json.remark && /runtime error|timed out|out of memory|too many/i.test(json.remark)) throw new Error('consulta recusada pelo servidor: ' + String(json.remark).slice(0, 80));
+  return json;
 }
 
 // Descobre a área (relação do OpenStreetMap) do estado ou da cidade escolhida.

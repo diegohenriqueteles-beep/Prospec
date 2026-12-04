@@ -897,6 +897,13 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function showSearchResult(job, useAi) {
   const lines = [];
+  if (!job.error && !job.cancelled && job.found === 0) {
+    lines.push(job.source === 'osm'
+      ? '<p><b>Nenhum resultado.</b> No OpenStreetMap isso é comum. Tente: desmarcar "Só empresas com telefone", buscar no estado em vez da cidade, ou trocar o termo (ex.: "pedreiro" e "pedreira" são coisas diferentes). Se a empresa for conhecida, a fonte Google Places costuma ter mais dados.</p>'
+      : '<p><b>Nenhum resultado.</b> Tente outro termo ou outra cidade.</p>');
+  } else if (!job.error && !job.cancelled && job.added === 0) {
+    lines.push('<p>Os resultados encontrados já estavam todos no CRM (repetidos).</p>');
+  }
   if (job.cancelled) lines.push('<p>Busca cancelada. O que já foi encontrado ficou salvo.</p>');
   if (job.error) lines.push(`<p style="color:var(--red)">Parou por erro: ${esc(job.error)}. O que já foi encontrado ficou salvo.</p>`);
   if (useAi) lines.push(`<p>${job.aiError ? 'IA: ' + esc(job.aiError) : `Nota de potencial dada a ${job.aiScored} lead(s).`}</p>`);

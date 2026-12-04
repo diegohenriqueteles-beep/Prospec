@@ -458,13 +458,13 @@ async function runOsmJob(job, cfg, o) {
         } catch (e) { job.aiError = e.message; }
       }
     }
-    const r = importRows({ leads: rows, skipped: 0 }, o.niche, `OpenStreetMap: ${o.term}`, false, true);
+    const r = importRows({ leads: rows, skipped: 0 }, o.niche, `OpenStreetMap: ${o.term} (${o.where})`, false, true);
     job.found = els.length; job.added = r.added; job.updated = r.updated; job.dup = r.dupInFile + r.otherNiche;
     job.samples = r.samples.added.slice(0, 8);
     job.done = 1;
   } catch (e) { job.error = e.message; }
   job.finished = true;
-  db.imports.unshift({ at: now(), niche: o.niche, source: `OpenStreetMap: ${o.term}`, read: job.found, added: job.added, updated: job.updated, unchanged: 0, dupInFile: job.dup, otherNiche: 0, skipped: 0 });
+  db.imports.unshift({ at: now(), niche: o.niche, source: `OpenStreetMap: ${o.term} (${o.where})${job.error ? ' - erro' : ''}`, read: job.found, added: job.added, updated: job.updated, unchanged: 0, dupInFile: job.dup, otherNiche: 0, skipped: 0 });
   db.imports = db.imports.slice(0, 200);
   saveDb();
   setTimeout(() => searchJobs.delete(job.id), 30 * 60 * 1000).unref();
@@ -623,7 +623,7 @@ async function handle(req, res) {
       const niche = nicheFor(term);
       const job = newJob(niche, 1, 'osm');
       searchJobs.set(job.id, job);
-      runOsmJob(job, cfg, { term, scope, city, uf, max: osmMax, requirePhone: !!body.requirePhone, useAi: !!body.useAi, niche });
+      runOsmJob(job, cfg, { term, scope, city, uf, where: scope === 'city' ? `${city}/${uf}` : scope === 'state' ? uf : 'Brasil', max: osmMax, requirePhone: !!body.requirePhone, useAi: !!body.useAi, niche });
       return send(res, 200, { job: job.id, total: 1 });
     }
     const perCity = [20, 40, 60].includes(Number(body.max)) ? Number(body.max) : 20;
