@@ -805,6 +805,51 @@ $('#btnSaveKeys').addEventListener('click', async (e) => {
 });
 
 const cityCache = {};
+let cityNames = [];
+let cityActive = -1;
+const plain = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+// lista de cidades com filtro que ignora acentos e maiúsculas
+function renderCityList(showAll) {
+  const ul = $('#cityList');
+  const q = showAll ? '' : plain($('#sCity').value.trim());
+  const found = cityNames.filter((n) => !q || plain(n).includes(q));
+  const starts = found.filter((n) => plain(n).startsWith(q));
+  const shown = [...starts, ...found.filter((n) => !starts.includes(n))].slice(0, 200);
+  cityActive = shown.length && q ? 0 : -1;
+  ul.innerHTML = shown.length
+    ? shown.map((n, i) => `<li data-v="${esc(n)}" class="${i === cityActive ? 'active' : ''}">${esc(n)}</li>`).join('')
+    : '<li class="none">Nenhuma cidade encontrada</li>';
+  ul.hidden = false;
+}
+function closeCityList() { $('#cityList').hidden = true; }
+function pickCity(name) { $('#sCity').value = name; closeCityList(); }
+
+$('#cityToggle').addEventListener('click', () => {
+  if ($('#cityList').hidden) { renderCityList(true); $('#sCity').focus(); } else closeCityList();
+});
+$('#sCity').addEventListener('input', () => renderCityList(false));
+$('#sCity').addEventListener('focus', () => { if (cityNames.length && !$('#sCity').value) renderCityList(true); });
+$('#cityList').addEventListener('mousedown', (e) => {
+  const li = e.target.closest('li[data-v]');
+  if (li) { e.preventDefault(); pickCity(li.dataset.v); }
+});
+$('#sCity').addEventListener('keydown', (e) => {
+  const items = [...$('#cityList').querySelectorAll('li[data-v]')];
+  if (e.key === 'Escape') return closeCityList();
+  if (!items.length && e.key !== 'ArrowDown') return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if ($('#cityList').hidden) return renderCityList(true);
+    cityActive = (cityActive + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    items.forEach((li, i) => li.classList.toggle('active', i === cityActive));
+    items[cityActive].scrollIntoView({ block: 'nearest' });
+  } else if (e.key === 'Enter' && !$('#cityList').hidden && cityActive >= 0) {
+    e.preventDefault();
+    pickCity(items[cityActive].dataset.v);
+  }
+});
+document.addEventListener('click', (e) => { if (!e.target.closest('#cityCombo')) closeCityList(); });
 
 function syncScope() {
   const s = $('#sScope').value;
@@ -818,15 +863,16 @@ async function loadCities() {
   const uf = $('#sState').value;
   const input = $('#sCity');
   input.value = '';
-  $('#cityList').innerHTML = '';
-  if (!uf) { input.disabled = true; input.placeholder = 'Escolha o estado primeiro'; return; }
-  input.disabled = false;
+  cityNames = [];
+  closeCityList();
+  if (!uf) { input.disabled = $('#cityToggle').disabled = true; input.placeholder = 'Escolha o estado primeiro'; return; }
+  input.disabled = $('#cityToggle').disabled = false;
   input.placeholder = 'Carregando cidades…';
   try {
     if (!cityCache[uf]) cityCache[uf] = (await api('/api/cities?uf=' + uf)).cities;
     if ($('#sState').value !== uf) return; // trocou de estado enquanto carregava
-    $('#cityList').innerHTML = cityCache[uf].map((n) => `<option value="${esc(n)}">`).join('');
-    input.placeholder = `Digite ou escolha (${cityCache[uf].length} cidades)`;
+    cityNames = cityCache[uf];
+    input.placeholder = `Digite ou escolha (${cityNames.length} cidades)`;
   } catch (e) {
     input.placeholder = 'Digite a cidade (lista indisponível)';
     toast(e.message);
